@@ -1,1 +1,91 @@
-# Orb
+# Orb 🛡️
+
+A document verification and fraud prevention platform built specifically for Nigerian fleet and mobility businesses.
+
+---
+
+## Core Principle
+
+> **"AI only reads documents. Code makes every decision. Humans handle flagged cases."**
+
+1. **AI (Gemini Vision via official Google GenAI SDK)** extracts text, dates, numbers, and visual fields from uploaded documents into strictly typed structured records.
+2. **Deterministic Code (packages/rules)** executes pure, unit-tested business logic (comparing names across documents, validating plate syntax, verifying expiry dates against warning thresholds, and detecting reused perceptual hashes).
+3. **Staff Review Dashboard (apps/web)** receives exceptions, warnings, and mismatch flags with plain-language explanations so human operators make the final call on ambiguous cases.
+
+---
+
+## Monorepo Architecture
+
+```
+orb/
+├── apps/
+│   ├── web/            # Next.js (App Router) + Tailwind CSS (mobile-first upload flow & staff review dashboard)
+│   └── api/            # Fastify Node.js service (Cloud Run target: uploads, checks, review decisions, audit log)
+├── packages/
+│   ├── shared/         # Domain types (Application, Status, CheckResult, ExtractedField) and constants
+│   ├── rules/          # Pure deterministic check functions (no AI, no network) + unit test suite
+│   └── config/         # Per-business configuration (wheelers, bux) + Zod schema validation & loader
+├── docs/               # Architecture diagrams and specifications
+├── .env.example        # Environment variable template
+├── pnpm-workspace.yaml # pnpm monorepo workspace definition
+├── tsconfig.base.json  # Base TypeScript configuration in strict mode
+└── README.md
+```
+
+---
+
+## Security & Confidentiality Rules
+
+> [!CAUTION]
+> **NEVER commit real documents, real Nigerian ID numbers (NIN, BVN, driver licence numbers), or real applicant selfies into source control.**
+> All real documents and the `/sample-docs/` folder are strictly excluded in `.gitignore`.
+>
+> **API Keys:** All sensitive API keys (e.g. `GEMINI_API_KEY`, `KYC_API_KEY`, `SESSION_SECRET`) reside **exclusively in `apps/api`** and are never exposed to the web frontend client.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js >= 22
+- `pnpm` >= 10 (`corepack enable` is recommended)
+
+### 1. Installation
+
+```bash
+pnpm install
+```
+
+### 2. Environment Configuration
+
+Copy the example environment file:
+
+```bash
+cp .env.example .env
+```
+
+### 3. Development Server
+
+Run both the Web application (`apps/web` on port 3000) and the Fastify API (`apps/api` on port 3001) concurrently:
+
+```bash
+pnpm run dev
+```
+
+- Web App: [http://localhost:3000](http://localhost:3000)
+- Staff Review Queue: [http://localhost:3000/review](http://localhost:3000/review)
+- Applicant Flow Demo: [http://localhost:3000/apply/tok_adaeze_okafor_001](http://localhost:3000/apply/tok_adaeze_okafor_001)
+- Fastify Health Check: [http://localhost:3001/health](http://localhost:3001/health)
+
+---
+
+## Workspace Scripts
+
+| Command              | Action                                                         |
+| :------------------- | :------------------------------------------------------------- |
+| `pnpm run build`     | Compiles all packages and applications                         |
+| `pnpm run test`      | Runs all Vitest test suites (pure rule tests and config tests) |
+| `pnpm run typecheck` | Runs strict TypeScript typechecks across the entire repository |
+| `pnpm run lint`      | Lints all code using ESLint flat config                        |
+| `pnpm run format`    | Verifies formatting with Prettier                              |
