@@ -1,0 +1,30 @@
+{
+  "name": "@orb/api",
+  "version": "0.1.0",
+  "description": "Fastify API service for Orb document verification on Google Cloud Run",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.2",
+    "@fastify/sensible": "^6.0.3",
+    "@google/genai": "^2.30.0",
+    "@orb/config": "workspace:*",
+    "@orb/rules": "workspace:*",
+    "@orb/shared": "workspace:*",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
+  }
+}
