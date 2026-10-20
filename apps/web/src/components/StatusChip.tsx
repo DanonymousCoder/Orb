@@ -1,75 +1,138 @@
 import React from 'react';
-import type { ApplicationStatus } from '@orb/shared';
-import { CheckCircle2, AlertTriangle, XCircle, Clock, FileText, ArrowUpCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Clock,
+  FileText,
+  ArrowUpCircle,
+} from 'lucide-react';
+
+export type StatusVariant =
+  | 'cleared'
+  | 'clear'
+  | 'uploaded'
+  | 'needs_fix'
+  | 'needs a fix'
+  | 'rejected'
+  | 'in_review'
+  | 'submitted'
+  | 'draft'
+  | 'not_started'
+  | 'high_risk';
 
 export interface StatusChipProps {
-  status: ApplicationStatus;
+  status: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
+  label?: string;
 }
 
-const STATUS_CONFIG: Record<
-  ApplicationStatus,
-  {
-    label: string;
-    bgClass: string;
-    textClass: string;
-    borderClass: string;
-    Icon: React.ComponentType<{ className?: string }>;
-  }
-> = {
-  cleared: {
-    label: 'Cleared',
-    bgClass: 'bg-emerald-50 dark:bg-emerald-950/40',
-    textClass: 'text-emerald-700 dark:text-emerald-300',
-    borderClass: 'border-emerald-200 dark:border-emerald-800',
-    Icon: CheckCircle2,
-  },
-  needs_fix: {
-    label: 'Needs Fix',
-    bgClass: 'bg-amber-50 dark:bg-amber-950/40',
-    textClass: 'text-amber-800 dark:text-amber-300',
-    borderClass: 'border-amber-200 dark:border-amber-800',
-    Icon: AlertTriangle,
-  },
-  rejected: {
-    label: 'Rejected',
-    bgClass: 'bg-red-50 dark:bg-red-950/40',
-    textClass: 'text-red-700 dark:text-red-300',
-    borderClass: 'border-red-200 dark:border-red-800',
-    Icon: XCircle,
-  },
-  in_review: {
-    label: 'In Review',
-    bgClass: 'bg-blue-50 dark:bg-blue-950/40',
-    textClass: 'text-blue-700 dark:text-blue-300',
-    borderClass: 'border-blue-200 dark:border-blue-800',
-    Icon: Clock,
-  },
-  submitted: {
-    label: 'Submitted',
-    bgClass: 'bg-indigo-50 dark:bg-indigo-950/40',
-    textClass: 'text-indigo-700 dark:text-indigo-300',
-    borderClass: 'border-indigo-200 dark:border-indigo-800',
-    Icon: ArrowUpCircle,
-  },
-  draft: {
-    label: 'Draft',
-    bgClass: 'bg-slate-100 dark:bg-slate-800',
-    textClass: 'text-slate-600 dark:text-slate-300',
-    borderClass: 'border-slate-200 dark:border-slate-700',
-    Icon: FileText,
-  },
-};
+// Custom Dashed Circle icon for 'Not started' matching Figma
+const DashedCircleIcon: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeDasharray="2.5 2.5"
+    className={className}
+  >
+    <circle cx="8" cy="8" r="6" />
+  </svg>
+);
 
-export const StatusChip: React.FC<StatusChipProps> = ({ status, size = 'md', className = '' }) => {
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.draft;
-  const { Icon, label, bgClass, textClass, borderClass } = config;
+export const StatusChip: React.FC<StatusChipProps> = ({
+  status,
+  size = 'md',
+  className = '',
+  label: customLabel,
+}) => {
+  const normalized = status.toLowerCase().replace(/[\s-]/g, '_');
+
+  let label = 'Draft';
+  let bgClass = 'bg-slate-100';
+  let textClass = 'text-slate-600';
+  let borderClass = 'border-slate-200';
+  let Icon: React.ComponentType<{ className?: string }> = FileText;
+
+  switch (normalized) {
+    case 'clear':
+    case 'cleared':
+      label = 'Clear';
+      bgClass = 'bg-[#ECFDF5]';
+      textClass = 'text-[#065F46] font-medium';
+      borderClass = 'border-[#A7F3D0]';
+      Icon = CheckCircle2;
+      break;
+
+    case 'uploaded':
+      label = 'Uploaded';
+      bgClass = 'bg-[#ECFDF5]';
+      textClass = 'text-[#065F46] font-medium';
+      borderClass = 'border-[#A7F3D0]';
+      Icon = CheckCircle2;
+      break;
+
+    case 'needs_fix':
+      label = 'Needs a fix';
+      bgClass = 'bg-[#FEF3C7]';
+      textClass = 'text-[#92400E] font-medium';
+      borderClass = 'border-[#FDE68A]';
+      Icon = AlertTriangle;
+      break;
+
+    case 'rejected':
+      label = 'Rejected';
+      bgClass = 'bg-[#FEF2F2]';
+      textClass = 'text-[#991B1B] font-medium';
+      borderClass = 'border-[#FECACA]';
+      Icon = XCircle;
+      break;
+
+    case 'high_risk':
+      label = 'High risk';
+      bgClass = 'bg-[#FEF2F2]';
+      textClass = 'text-[#991B1B] font-medium';
+      borderClass = 'border-[#FECACA]';
+      Icon = XCircle;
+      break;
+
+    case 'in_review':
+      label = 'In review';
+      bgClass = 'bg-[#EFF6FF]';
+      textClass = 'text-[#1E40AF] font-medium';
+      borderClass = 'border-[#BFDBFE]';
+      Icon = Clock;
+      break;
+
+    case 'not_started':
+      label = 'Not started';
+      bgClass = 'bg-[#F8FAFC]';
+      textClass = 'text-[#64748B] font-normal';
+      borderClass = 'border-[#E2E8F0]';
+      Icon = DashedCircleIcon;
+      break;
+
+    case 'submitted':
+      label = 'Submitted';
+      bgClass = 'bg-indigo-50';
+      textClass = 'text-indigo-700 font-medium';
+      borderClass = 'border-indigo-200';
+      Icon = ArrowUpCircle;
+      break;
+
+    default:
+      label = status;
+      break;
+  }
+
+  const finalLabel = customLabel || label;
 
   const sizeClasses = {
-    sm: 'text-xs px-2 py-0.5 gap-1',
-    md: 'text-xs font-medium px-2.5 py-1 gap-1.5',
-    lg: 'text-sm font-semibold px-3 py-1.5 gap-2',
+    sm: 'text-[11px] px-2 py-0.5 gap-1',
+    md: 'text-xs px-2.5 py-0.5 gap-1.5',
+    lg: 'text-sm px-3 py-1 gap-2',
   }[size];
 
   const iconSizes = {
@@ -83,7 +146,7 @@ export const StatusChip: React.FC<StatusChipProps> = ({ status, size = 'md', cla
       className={`inline-flex items-center rounded-full border ${bgClass} ${textClass} ${borderClass} ${sizeClasses} ${className}`}
     >
       <Icon className={`${iconSizes} shrink-0`} />
-      <span>{label}</span>
+      <span>{finalLabel}</span>
     </span>
   );
 };
