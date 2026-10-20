@@ -1,4 +1,4 @@
-# Orb 🛡️
+# Orb
 
 A document verification and fraud prevention platform built specifically for Nigerian fleet and mobility businesses.
 
