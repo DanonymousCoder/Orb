@@ -1,0 +1,162 @@
+import React, { useState } from 'react';
+import {
+  Building2,
+  Scan,
+  ListChecks,
+  CheckCircle2,
+  Check,
+} from 'lucide-react';
+import { Button } from '@/components/Button';
+
+interface ScreenYourDetailsProps {
+  onContinue: (details: { fullName: string; phoneNumber: string; agreed: boolean }) => void;
+  partnerName?: string;
+  initialName?: string;
+  initialPhone?: string;
+}
+
+export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
+  onContinue,
+  partnerName = 'Wheelers',
+  initialName = 'Adaeze Okafor',
+  initialPhone = '+234 803 456 7890',
+}) => {
+  const [fullName, setFullName] = useState(initialName);
+  const [phoneNumber, setPhoneNumber] = useState(initialPhone);
+  const [agreed, setAgreed] = useState(true);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (agreed && fullName.trim()) {
+      onContinue({ fullName, phoneNumber, agreed });
+    }
+  };
+
+  return (
+    <div className="flex flex-col flex-1 justify-between">
+      {/* Content Section */}
+      <div className="px-6 pt-6 pb-6 space-y-6">
+        {/* Section Heading */}
+        <div className="space-y-2">
+          <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
+            02 / 07 · YOUR DETAILS
+          </p>
+          <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
+            Your details
+          </h1>
+          <p className="text-[15px] sm:text-[16px] text-slate-600 leading-relaxed">
+            Use the same name that appears on your driver’s licence.
+          </p>
+        </div>
+
+        {/* Driver Details Form */}
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Full Name */}
+          <div className="space-y-1.5">
+            <label className="block text-[15px] font-normal text-slate-800">
+              Full name
+            </label>
+            <input
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="e.g. Adaeze Okafor"
+              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+            />
+          </div>
+
+          {/* Phone Number */}
+          <div className="space-y-1.5">
+            <label className="block text-[15px] font-normal text-slate-800">
+              Phone number
+            </label>
+            <input
+              type="tel"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+              placeholder="+234 803 456 7890"
+              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+            />
+            <p className="text-[13px] text-slate-500 font-normal pt-0.5">
+              Use a Nigerian number you can be reached on.
+            </p>
+          </div>
+
+          {/* Consent Checkbox */}
+          <div
+            onClick={() => setAgreed(!agreed)}
+            className="flex items-start gap-3.5 pt-2 cursor-pointer select-none group"
+          >
+            <div
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                agreed
+                  ? 'bg-[#075E57] text-white'
+                  : 'border-2 border-slate-300 bg-white group-hover:border-slate-400'
+              }`}
+            >
+              {agreed && <Check className="w-4 h-4 stroke-[2.5]" />}
+            </div>
+            <p className="text-[14px] text-slate-800 leading-snug">
+              I agree to Orb verifying my documents and sharing the result with {partnerName}.
+            </p>
+          </div>
+        </form>
+
+        {/* Information Panel: Verifying for Wheelers */}
+        <div className="p-4 rounded-[12px] bg-[#EDF6F4] flex items-start gap-3.5 text-slate-800">
+          <div className="w-5 h-5 flex items-center justify-center text-[#075E57] shrink-0 mt-0.5">
+            <Building2 className="w-5 h-5 text-[#075E57]" strokeWidth={1.8} />
+          </div>
+          <div className="space-y-1">
+            <p className="text-[15px] font-semibold text-slate-900 leading-tight">
+              You’re verifying for {partnerName}
+            </p>
+            <p className="text-[13.5px] text-slate-600 leading-snug">
+              Your details help match your documents to the right driver profile.
+            </p>
+          </div>
+        </div>
+
+        {/* Information Panel 2: A simple, secure check */}
+        <div className="p-4 rounded-[12px] border border-slate-200/90 bg-white space-y-3.5">
+          <p className="text-[15px] font-semibold text-slate-900 tracking-tight">
+            A simple, secure check
+          </p>
+
+          <div className="space-y-3">
+            <div className="flex items-center gap-3 text-slate-700">
+              <Scan className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.8} />
+              <span className="text-[14px] text-slate-700 font-normal">
+                Upload clear images of your documents.
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 text-slate-700">
+              <ListChecks className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.8} />
+              <span className="text-[14px] text-slate-700 font-normal">
+                We read them and check the details.
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 text-slate-700">
+              <CheckCircle2 className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.8} />
+              <span className="text-[14px] text-slate-700 font-normal">
+                Review everything before you submit.
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Sticky Bottom Actions */}
+      <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
+        <Button onClick={handleSubmit} disabled={!agreed || !fullName.trim()} variant="primary">
+          Continue
+        </Button>
+        <p className="text-center text-[13px] text-slate-500 font-normal">
+          Next: your document checklist
+        </p>
+      </div>
+    </div>
+  );
+};
