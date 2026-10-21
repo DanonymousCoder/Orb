@@ -1,4 +1,5 @@
 import type { KycProvider, KycRecord } from './kyc.interface.js';
+import { createLiveKycProvider } from './kyc.live.js';
 
 export class StubKycProvider implements KycProvider {
   public readonly name = 'OrbStubKycAdapter';
@@ -102,9 +103,10 @@ export class StubKycProvider implements KycProvider {
 export function getKycProvider(): KycProvider {
   const mode = process.env.KYC_MODE || 'stub';
   if (mode === 'live') {
-    throw new Error(
-      'Live KYC provider is not implemented in this phase. Set KYC_MODE=stub in your environment.',
-    );
+    return createLiveKycProvider();
+  }
+  if (mode !== 'stub') {
+    throw new Error(`Unknown KYC_MODE "${mode}". Expected "stub" or "live".`);
   }
   return new StubKycProvider();
 }

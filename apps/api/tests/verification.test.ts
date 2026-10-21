@@ -65,6 +65,7 @@ function insurance(overrides: Partial<Record<string, string>> = {}) {
     'receipt',
     [
       field('policy_number', 'POL-WHL-2026-9921'),
+      field('insurance_provider', 'Leadway Assurance Co.'),
       field('plate_number', overrides.plate_number ?? 'KJA-428AA'),
       field('expiry_date', overrides.expiry_date ?? '2027-06-30'),
     ],
@@ -184,6 +185,9 @@ describe('runVerification', () => {
       'check-plate-match-pass:doc-veh',
       'check-plate-match-pass:doc-ins',
     ]);
+    expect(ids.filter((id) => id.startsWith('check-insurance'))).toEqual([
+      'check-insurance-pass:doc-ins',
+    ]);
     expect(ids.filter((id) => id.startsWith('check-provider'))).toHaveLength(2);
     expect(ids.filter((id) => id.startsWith('check-reused-image'))).toHaveLength(3);
     expect(new Set(ids).size).toBe(ids.length);
@@ -221,6 +225,40 @@ describe('runVerification', () => {
     const name = outcome.checkResults.find((r) => r.id === 'check-name-mismatch:doc-veh');
     expect(name?.status).toBe('fail');
     expect(outcome.status).toBe('in_review');
+  });
+
+  it('fails an insurance document that has no policy number', async () => {
+    const outcome = await runVerification(
+      application([
+        licence(),
+        papers(),
+        doc(
+          'doc-ins',
+          'receipt',
+          [
+            field('plate_number', 'KJA-428AA'),
+            field('expiry_date', '2027-06-30'),
+            field('insurance_provider', 'Leadway Assurance Co.'),
+          ],
+          'dddddddddddddddd',
+        ),
+      ]),
+      ctx(),
+    );
+
+    expect(outcome.checkResults.map((r) => r.id)).toContain(
+      'check-insurance-missing-policy:doc-ins',
+    );
+    expect(outcome.riskLevel).toBe('high');
+  });
+
+  it('does not run the insurance check when the business disables it', async () => {
+    const outcome = await runVerification(
+      application([licence(), papers()], { businessId: 'bux' }),
+      ctx({ config: bux }),
+    );
+
+    expect(outcome.checkResults.some((r) => r.id.startsWith('check-insurance'))).toBe(false);
   });
 
   it('fails when the insurance plate does not match the declared plate', async () => {

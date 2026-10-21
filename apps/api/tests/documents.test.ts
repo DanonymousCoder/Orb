@@ -1,0 +1,81 @@
+import { describe, it, expect, afterAll } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { decodeDocumentPayload, DocumentContentError } from '../src/documents/content.js';
+import { getObjectStorage } from '../src/providers/storage.js';
+
+describe('decodeDocumentPayload', () => {
+  it('decodes a data URL', () => {
+    const encoded = Buffer.from('page').toString('base64');
+    expect(decodeDocumentPayload(`data:image/jpeg;base64,${encoded}`)).toEqual(Buffer.from('page'));
+  });
+
+  it('rejects content that is not base64', () => {
+    expect(() => decodeDocumentPayload('not base64 !!!')).toThrow(DocumentContentError);
+  });
+
+  it('rejects a document larger than 8 MB', () => {
+    const encoded = Buffer.alloc(8 * 1024 * 1024 + 1).toString('base64');
+    expect(() => decodeDocumentPayload(encoded)).toThrow(/8 MB/);
+  });
+});
+
+describe('POST /applications/:id/documents', () => {
+  const app = buildApp();
+  afterAll(() => app.close());
+
+  async function createDraft() {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/applications',
+      payload: {
+        businessId: 'bux',
+        fullName: 'Adaeze Okafor',
+        phoneNumber: '+2348000000000',
+      },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json() as { id: string };
+  }
+
+  it('stores the uploaded bytes and still extracts fields', async () => {
+    const created = await createDraft();
+    const bytes = Buffer.from('fake-jpeg');
+    const response = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/documents`,
+      payload: {
+        type: 'drivers_licence',
+        fileName: '../Adaeze licence.jpg',
+        mimeType: 'image/jpeg',
+        contentBase64: bytes.toString('base64'),
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.document.storagePath).toMatch(
+      /^documents\/.+\/doc-[a-z0-9]+-[a-z0-9]+_Adaeze_licence\.jpg$/,
+    );
+    expect(
+      body.document.extractedFields.find((field: { name: string }) => field.name === 'full_name')
+        ?.value,
+    ).toBe('Adaeze Okafor');
+    await expect(getObjectStorage().get(body.document.storagePath)).resolves.toEqual(bytes);
+  });
+
+  it('rejects a document body that is not base64', async () => {
+    const created = await createDraft();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/documents`,
+      payload: {
+        type: 'drivers_licence',
+        fileName: 'licence.jpg',
+        mimeType: 'image/jpeg',
+        contentBase64: '@@@',
+      },
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
+});
