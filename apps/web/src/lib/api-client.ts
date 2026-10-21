@@ -85,6 +85,8 @@ export const orbApiClient = {
       fileName: string;
       mimeType: string;
       perceptualHash?: string;
+      /** Raw base64 or a data URL. Required by the API when it runs in live mode. */
+      contentBase64?: string;
     },
   ): Promise<{ message: string; document: Document; application: Application }> {
     return request<{ message: string; document: Document; application: Application }>(

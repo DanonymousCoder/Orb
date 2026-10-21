@@ -1,0 +1,101 @@
+import { describe, it, expect } from 'vitest';
+import type { GenerateContentResponse } from '@google/genai';
+import {
+  ExtractionError,
+  extractFields,
+  type VisionModelClient,
+} from '../src/extraction/gemini.js';
+
+function clientReturning(
+  text: string | undefined,
+  onCall?: (model: string) => void,
+): VisionModelClient {
+  return {
+    models: {
+      async generateContent(request) {
+        onCall?.(request.model);
+        return { text } as GenerateContentResponse;
+      },
+    },
+  };
+}
+
+describe('extractFields', () => {
+  it('returns the fixed stub fields and does not call a vision client', async () => {
+    let called = false;
+    const fields = await extractFields(Buffer.alloc(0), 'drivers_licence', {
+      mode: 'stub',
+      client: clientReturning('{}', () => {
+        called = true;
+      }),
+    });
+
+    expect(called).toBe(false);
+    expect(fields.find((field) => field.name === 'full_name')?.value).toBe('Adaeze Okafor');
+  });
+
+  it('reads JSON fields from the vision model in live mode', async () => {
+    const models: string[] = [];
+    const fields = await extractFields(Buffer.from('image-bytes'), 'drivers_licence', {
+      mode: 'live',
+      apiKey: 'test-key',
+      model: 'gemini-test',
+      client: clientReturning(
+        JSON.stringify({
+          fields: [
+            { name: 'full_name', value: 'Musa Bello', confidence: 0.91 },
+            { name: 'licence_number', value: 'L-1', confidence: 1.4 },
+          ],
+        }),
+        (model) => models.push(model),
+      ),
+    });
+
+    expect(models).toEqual(['gemini-test']);
+    expect(fields).toEqual([
+      { name: 'full_name', value: 'Musa Bello', confidence: 0.91 },
+      { name: 'licence_number', value: 'L-1', confidence: 1 },
+    ]);
+  });
+
+  it('accepts a fenced JSON payload', async () => {
+    const fields = await extractFields(Buffer.from('image-bytes'), 'receipt', {
+      mode: 'live',
+      client: clientReturning(
+        '```json\n{"fields":[{"name":"policy_number","value":"POL-1","confidence":0.8}]}\n```',
+      ),
+    });
+
+    expect(fields).toEqual([{ name: 'policy_number', value: 'POL-1', confidence: 0.8 }]);
+  });
+
+  it('refuses live extraction without an API key or an image', async () => {
+    await expect(
+      extractFields(Buffer.from('image-bytes'), 'drivers_licence', { mode: 'live', apiKey: '' }),
+    ).rejects.toMatchObject({ code: 'config' });
+
+    await expect(
+      extractFields(Buffer.alloc(0), 'drivers_licence', {
+        mode: 'live',
+        client: clientReturning('{}'),
+      }),
+    ).rejects.toBeInstanceOf(ExtractionError);
+  });
+
+  it('reports a provider failure without forwarding the image', async () => {
+    const client: VisionModelClient = {
+      models: {
+        async generateContent() {
+          throw new Error('socket hang up with image bytes');
+        },
+      },
+    };
+
+    await expect(
+      extractFields(Buffer.from('image-bytes'), 'national_id', { mode: 'live', client }),
+    ).rejects.toMatchObject({
+      code: 'provider',
+      message: 'Vision extraction request failed',
+    });
+  });
+});

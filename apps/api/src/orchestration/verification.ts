@@ -3,6 +3,7 @@ import type { BusinessConfig, RequiredDocumentRule } from '@orb/config';
 import {
   checkAgainstProvider,
   checkExpiry,
+  checkInsurance,
   checkNameConsistency,
   checkPlateConsistency,
   detectReusedImage,
@@ -202,6 +203,15 @@ export async function runVerification(
           }),
           doc.id,
         ),
+      );
+    }
+  }
+
+  if (rules.checkInsurance) {
+    for (const { rule, doc } of evaluated) {
+      if (!rule.fieldsToCheck.includes('policy_number')) continue;
+      results.push(
+        scoped(checkInsurance(doc.extractedFields, { label: `Insurance: ${rule.label}` }), doc.id),
       );
     }
   }

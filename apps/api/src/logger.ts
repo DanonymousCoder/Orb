@@ -17,6 +17,7 @@ export const loggerConfig: FastifyServerOptions['logger'] = {
       'req.body.imageBuffer',
       'req.body.file',
       'req.body.content',
+      'req.body.contentBase64',
       'req.body.licenceNumber',
       'req.body.nin',
       'req.body.plateNumber',

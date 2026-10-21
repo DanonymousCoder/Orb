@@ -1,16 +1,24 @@
 import type { FastifyPluginAsync } from 'fastify';
-import type {
-  Application,
-  ApplicationStatus,
-  DocumentType,
-  Document,
-  AuditEvent,
+import {
+  DOCUMENT_TYPES,
+  type Application,
+  type ApplicationStatus,
+  type DocumentType,
+  type Document,
+  type AuditEvent,
 } from '@orb/shared';
 import { loadBusinessConfig } from '@orb/config';
 import type { PreviouslySeenHashRecord } from '@orb/rules';
 import { SAMPLE_APPLICATIONS } from '../fixtures/applicants.js';
-import { extractFields } from '../extraction/gemini.js';
+import {
+  buildStoragePath,
+  createDocumentId,
+  decodeDocumentPayload,
+  DocumentContentError,
+} from '../documents/content.js';
+import { extractFields, ExtractionError } from '../extraction/gemini.js';
 import { getKycProvider } from '../providers/kyc.stub.js';
+import { getObjectStorage, StorageError } from '../providers/storage.js';
 import { findMissingDocuments, runVerification } from '../orchestration/index.js';
 
 // In-memory application store initialized with stub samples
@@ -49,8 +57,15 @@ function collectPriorHashes(excludeApplicationId: string): PreviouslySeenHashRec
     );
 }
 
+const DOCUMENT_TYPE_SET = new Set<string>(DOCUMENT_TYPES);
+
+function isDocumentType(value: string): value is DocumentType {
+  return DOCUMENT_TYPE_SET.has(value);
+}
+
 export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
   const kycProvider = getKycProvider();
+  const storage = getObjectStorage();
 
   // GET /applications - list all applications with optional filtering
   fastify.get<{
@@ -154,8 +169,10 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       fileName: string;
       mimeType: string;
       perceptualHash?: string;
+      /** Raw base64 or a data URL. Required when API_MODE=live. */
+      contentBase64?: string;
     };
-  }>('/applications/:id/documents', async (req, reply) => {
+  }>('/applications/:id/documents', { bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
     const id = req.params.id;
     const app = findApplication(id);
 
@@ -163,24 +180,72 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.notFound(`Application "${id}" not found`);
     }
 
-    const { type, fileName, mimeType, perceptualHash } = req.body;
+    const { type, fileName, mimeType, perceptualHash, contentBase64 } = req.body;
     if (!type || !fileName) {
       return reply.badRequest('Document type and fileName are required');
     }
+    if (!isDocumentType(type)) {
+      return reply.badRequest(`Unknown document type "${type}"`);
+    }
 
-    // Extract fields (using Gemini extraction stub)
-    const dummyBuffer = Buffer.from('placeholder');
-    const extractedFields = await extractFields(dummyBuffer, type);
+    let imageBuffer: Buffer = Buffer.alloc(0);
+    if (typeof contentBase64 === 'string' && contentBase64.trim()) {
+      try {
+        imageBuffer = decodeDocumentPayload(contentBase64);
+      } catch (err) {
+        if (err instanceof DocumentContentError) {
+          return reply.badRequest(err.message);
+        }
+        throw err;
+      }
+    } else if (contentBase64 != null && typeof contentBase64 !== 'string') {
+      return reply.badRequest('Document content must be a base64 string');
+    }
 
-    const docId = `doc-${Date.now()}`;
+    const docId = createDocumentId();
+    const storedMime = mimeType || 'image/jpeg';
+    const storagePath = buildStoragePath(app.id, docId, fileName);
+
+    let extractedFields: Document['extractedFields'];
+    try {
+      extractedFields = await extractFields(imageBuffer, type, { mimeType: storedMime });
+    } catch (err) {
+      if (err instanceof ExtractionError) {
+        if (err.code === 'input') return reply.badRequest(err.message);
+        const statusCode = err.code === 'config' ? 503 : 502;
+        return reply.status(statusCode).send({
+          statusCode,
+          error: statusCode === 503 ? 'Service Unavailable' : 'Bad Gateway',
+          message: err.message,
+        });
+      }
+      throw err;
+    }
+
+    if (imageBuffer.length > 0) {
+      try {
+        await storage.put(storagePath, imageBuffer, storedMime);
+      } catch (err) {
+        if (err instanceof StorageError) {
+          req.log.error({ err }, 'document storage failed');
+          return reply.status(502).send({
+            statusCode: 502,
+            error: 'Bad Gateway',
+            message: 'Document could not be stored',
+          });
+        }
+        throw err;
+      }
+    }
+
     const now = new Date().toISOString();
 
     const newDoc: Document = {
       id: docId,
       type,
       fileName,
-      mimeType: mimeType || 'image/jpeg',
-      storagePath: `documents/${app.id}/${docId}_${fileName}`,
+      mimeType: storedMime,
+      storagePath,
       perceptualHash: perceptualHash || undefined,
       uploadedAt: now,
       extractedFields,
