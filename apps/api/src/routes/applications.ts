@@ -6,15 +6,52 @@ import type {
   Document,
   AuditEvent,
 } from '@orb/shared';
+import { loadBusinessConfig } from '@orb/config';
+import type { PreviouslySeenHashRecord } from '@orb/rules';
 import { SAMPLE_APPLICATIONS } from '../fixtures/applicants.js';
 import { extractFields } from '../extraction/gemini.js';
+import { getKycProvider } from '../providers/kyc.stub.js';
+import { findMissingDocuments, runVerification } from '../orchestration/index.js';
 
 // In-memory application store initialized with stub samples
 const applicationStore: Map<string, Application> = new Map(
   SAMPLE_APPLICATIONS.map((app) => [app.id, { ...app }]),
 );
 
+// Statuses from which an applicant may (re)submit for verification
+const SUBMITTABLE_STATUSES: ApplicationStatus[] = ['draft', 'submitted', 'needs_fix'];
+
+function findApplication(idOrToken: string): Application | undefined {
+  return (
+    applicationStore.get(idOrToken) ||
+    Array.from(applicationStore.values()).find((a) => a.token === idOrToken)
+  );
+}
+
+// Document hashes from every other application, for cross-applicant reuse detection
+function collectPriorHashes(excludeApplicationId: string): PreviouslySeenHashRecord[] {
+  return Array.from(applicationStore.values())
+    .filter((a) => a.id !== excludeApplicationId)
+    .flatMap((a) =>
+      a.documents.flatMap((d) =>
+        d.perceptualHash
+          ? [
+              {
+                hash: d.perceptualHash,
+                applicationId: a.id,
+                documentId: d.id,
+                documentType: d.type,
+                applicantName: a.applicant.fullName,
+              },
+            ]
+          : [],
+      ),
+    );
+}
+
 export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
+  const kycProvider = getKycProvider();
+
   // GET /applications - list all applications with optional filtering
   fastify.get<{
     Querystring: {
@@ -42,9 +79,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     Params: { id: string };
   }>('/applications/:id', async (req, reply) => {
     const idOrToken = req.params.id;
-    const app =
-      applicationStore.get(idOrToken) ||
-      Array.from(applicationStore.values()).find((a) => a.token === idOrToken);
+    const app = findApplication(idOrToken);
 
     if (!app) {
       return reply.notFound(`Application "${idOrToken}" not found`);
@@ -67,6 +102,12 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (!businessId || !fullName || !phoneNumber) {
       return reply.badRequest('businessId, fullName, and phoneNumber are required');
+    }
+
+    try {
+      loadBusinessConfig(businessId);
+    } catch (err) {
+      return reply.badRequest((err as Error).message);
     }
 
     const id = `app-${Date.now()}`;
@@ -116,8 +157,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     };
   }>('/applications/:id/documents', async (req, reply) => {
     const id = req.params.id;
-    const app =
-      applicationStore.get(id) || Array.from(applicationStore.values()).find((a) => a.token === id);
+    const app = findApplication(id);
 
     if (!app) {
       return reply.notFound(`Application "${id}" not found`);
@@ -141,7 +181,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       fileName,
       mimeType: mimeType || 'image/jpeg',
       storagePath: `documents/${app.id}/${docId}_${fileName}`,
-      perceptualHash: perceptualHash || 'a1b2c3d4e5f60718',
+      perceptualHash: perceptualHash || undefined,
       uploadedAt: now,
       extractedFields,
     };
@@ -159,6 +199,84 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     return {
       message: 'Document attached and fields extracted',
       document: newDoc,
+      application: app,
+    };
+  });
+
+  // POST /applications/:id/submit - run the rules pipeline and route to cleared or staff review
+  fastify.post<{
+    Params: { id: string };
+  }>('/applications/:id/submit', async (req, reply) => {
+    const app = findApplication(req.params.id);
+
+    if (!app) {
+      return reply.notFound(`Application "${req.params.id}" not found`);
+    }
+
+    if (!SUBMITTABLE_STATUSES.includes(app.status)) {
+      return reply.conflict(`Application is ${app.status} and cannot be submitted again`);
+    }
+
+    let config;
+    try {
+      config = loadBusinessConfig(app.businessId);
+    } catch (err) {
+      return reply.unprocessableEntity((err as Error).message);
+    }
+
+    const missing = findMissingDocuments(app, config);
+    if (missing.length > 0) {
+      return reply.status(422).send({
+        statusCode: 422,
+        error: 'Unprocessable Entity',
+        message: `Missing required documents: ${missing.map((d) => d.label).join(', ')}`,
+        missingDocuments: missing.map((d) => d.type),
+      });
+    }
+
+    app.auditLog.push({
+      type: 'APPLICATION_SUBMITTED',
+      actor: 'applicant',
+      timestamp: new Date().toISOString(),
+      detail: { documentCount: app.documents.length },
+    });
+
+    const outcome = await runVerification(app, {
+      config,
+      kycProvider,
+      priorHashes: collectPriorHashes(app.id),
+    });
+
+    const now = new Date().toISOString();
+    app.checkResults = outcome.checkResults;
+    app.status = outcome.status;
+    app.riskLevel = outcome.riskLevel;
+    app.updatedAt = now;
+
+    // Check ids and counts only: reasons can contain names and plate numbers
+    const count = (status: string) =>
+      outcome.checkResults.filter((r) => r.status === status).length;
+    app.auditLog.push({
+      type:
+        outcome.status === 'cleared'
+          ? 'APPLICATION_CLEARED_AUTOMATICALLY'
+          : 'APPLICATION_FLAGGED_FOR_REVIEW',
+      actor: 'system:orb_rules_engine',
+      timestamp: now,
+      detail: {
+        riskLevel: outcome.riskLevel,
+        passed: count('pass'),
+        warnings: count('warning'),
+        failed: count('fail'),
+        flaggedChecks: outcome.checkResults.filter((r) => r.status !== 'pass').map((r) => r.id),
+      },
+    });
+
+    return {
+      message:
+        outcome.status === 'cleared'
+          ? 'All checks passed; application cleared'
+          : 'Application flagged for staff review',
       application: app,
     };
   });
