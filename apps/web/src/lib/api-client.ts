@@ -97,6 +97,20 @@ export const orbApiClient = {
   },
 
   /**
+   * Submit for verification: runs the rules pipeline and returns the application
+   * as "cleared" or "in_review". Fails with 422 if required documents are missing.
+   */
+  async submitApplication(
+    applicationIdOrToken: string,
+  ): Promise<{ message: string; application: Application }> {
+    return request<{ message: string; application: Application }>(
+      `/applications/${encodeURIComponent(applicationIdOrToken)}/submit`,
+      // Fastify rejects an empty body when Content-Type is application/json
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+  },
+
+  /**
    * Staff review decision.
    */
   async submitDecision(
