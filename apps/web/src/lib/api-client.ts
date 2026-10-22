@@ -44,12 +44,19 @@ export const orbApiClient = {
   async listApplications(params?: {
     businessId?: string;
     status?: ApplicationStatus;
-  }): Promise<{ total: number; applications: Application[] }> {
+  }): Promise<{ total: number; applications: Application[]; mode?: string }> {
     const query = new URLSearchParams();
     if (params?.businessId) query.set('businessId', params.businessId);
     if (params?.status) query.set('status', params.status);
     const qs = query.toString() ? `?${query.toString()}` : '';
-    return request<{ total: number; applications: Application[] }>(`/applications${qs}`);
+    return request<{ total: number; applications: Application[]; mode?: string }>(`/applications${qs}`);
+  },
+
+  /**
+   * Check health and deployment mode of the API.
+   */
+  async getHealth(): Promise<{ status: string; apiMode: string; kycMode?: string }> {
+    return request<{ status: string; apiMode: string; kycMode?: string }>('/health');
   },
 
   /**

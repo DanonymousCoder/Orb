@@ -26,4 +26,5 @@ export interface Application {
   decisionNote?: string;
   reviewedBy?: string;
   reviewedAt?: string;
+  reviewDurationMinutes?: number;
 }

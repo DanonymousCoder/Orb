@@ -86,6 +86,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     return {
       total: apps.length,
       applications: apps,
+      mode: process.env.API_MODE || 'stub',
     };
   });
 
@@ -374,11 +375,23 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     app.reviewedAt = now;
     app.updatedAt = now;
 
+    // Compute review duration in minutes from APPLICATION_SUBMITTED to now
+    const submitEvent = [...app.auditLog].reverse().find((e) => e.type === 'APPLICATION_SUBMITTED');
+    let reviewDurationMinutes: number | undefined;
+    if (submitEvent) {
+      const startMs = new Date(submitEvent.timestamp).getTime();
+      const endMs = new Date(now).getTime();
+      if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
+        reviewDurationMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
+      }
+    }
+    app.reviewDurationMinutes = reviewDurationMinutes;
+
     app.auditLog.push({
       type: 'STAFF_DECISION_RECORDED',
       actor: staffId,
       timestamp: now,
-      detail: { decision, note },
+      detail: { decision, note, reviewDurationMinutes },
     });
 
     return {

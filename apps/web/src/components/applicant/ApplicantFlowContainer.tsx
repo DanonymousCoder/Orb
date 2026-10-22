@@ -16,11 +16,16 @@ interface ApplicantFlowContainerProps {
 }
 
 export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
-  token: _token = 'tok_adaeze_okafor_001',
+  token = 'tok_adaeze_okafor_001',
   initialStep = 1,
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(initialStep);
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
+  const [submissionResult, setSubmissionResult] = useState<{
+    status: string;
+    id: string;
+  } | null>(null);
+
   const [applicantData, setApplicantData] = useState({
     fullName: 'Adaeze Okafor',
     phoneNumber: '+234 803 456 7890',
@@ -79,21 +84,48 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
         {/* Success View if Submitted */}
         {isSubmitted ? (
           <div className="flex flex-col flex-1 justify-center items-center px-6 py-12 text-center space-y-4">
-            <div className="w-16 h-16 rounded-full bg-[#ECFDF5] text-[#065F46] flex items-center justify-center">
+            <div className={`w-16 h-16 rounded-full flex items-center justify-center ${
+              submissionResult?.status === 'cleared'
+                ? 'bg-[#ECFDF5] text-[#065F46]'
+                : 'bg-blue-50 text-blue-700'
+            }`}>
               <CheckCircle2 className="w-9 h-9" />
             </div>
-            <h2 className="text-2xl font-bold text-slate-900">Application Submitted!</h2>
+
+            <h2 className="text-2xl font-bold text-slate-900">
+              {submissionResult?.status === 'cleared'
+                ? 'Application Cleared!'
+                : 'Application Submitted!'}
+            </h2>
+
             <p className="text-sm text-slate-600 max-w-xs leading-relaxed">
-              Your documents have been encrypted and sent to {applicantData.partnerName} for review.
-              You will receive an SMS update shortly.
+              {submissionResult?.status === 'cleared'
+                ? `All automated checks passed. You are verified and ready to drive for ${applicantData.partnerName}.`
+                : `Your documents have been encrypted and sent to ${applicantData.partnerName} for staff review.`}
             </p>
-            <div className="pt-4 w-full">
+
+            {submissionResult?.id && (
+              <p className="text-xs font-mono text-slate-400 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-100">
+                Reference ID: {submissionResult.id}
+              </p>
+            )}
+
+            <div className="pt-4 w-full space-y-2">
+              {submissionResult?.id && (
+                <a
+                  href={`/review/${submissionResult.id}`}
+                  className="block w-full py-3 px-4 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white font-medium text-xs text-center transition-colors shadow-sm"
+                >
+                  Open in Staff Review Queue →
+                </a>
+              )}
+
               <button
                 onClick={() => {
                   setIsSubmitted(false);
                   setCurrentStep(1);
                 }}
-                className="text-xs text-[#075E57] font-semibold underline hover:text-[#054843]"
+                className="text-xs text-slate-500 hover:text-slate-700 font-medium pt-2 block mx-auto"
               >
                 Restart Demo Flow
               </button>
@@ -145,6 +177,8 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
               <ScreenCaptureUpload
                 documentName="Hackney permit"
                 applicantName={applicantData.fullName.toUpperCase()}
+                token={token}
+                documentType="hackney_permit"
                 onUploadComplete={() => setCurrentStep(5)}
               />
             )}
@@ -163,8 +197,14 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 applicantName={applicantData.fullName}
                 phoneNumber={applicantData.phoneNumber}
                 partnerName={applicantData.partnerName}
+                token={token}
                 onEditDetails={() => setCurrentStep(2)}
-                onSubmit={() => setIsSubmitted(true)}
+                onSubmit={(result) => {
+                  if (result) {
+                    setSubmissionResult(result);
+                  }
+                  setIsSubmitted(true);
+                }}
               />
             )}
           </>
