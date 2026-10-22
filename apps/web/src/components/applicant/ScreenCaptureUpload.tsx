@@ -6,9 +6,11 @@ import {
   Image as ImageIcon,
   Upload,
   CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
-import { orbApiClient } from '@/lib/api-client';
+import { orbApiClient, ApiError } from '@/lib/api-client';
 import type { DocumentType } from '@orb/shared';
 
 interface ScreenCaptureUploadProps {
@@ -18,6 +20,75 @@ interface ScreenCaptureUploadProps {
   vehicleInfo?: string;
   token?: string;
   documentType?: DocumentType;
+}
+
+/**
+ * Resizes and compresses an image in browser using canvas.
+ * Scales down long side to max 1600px and encodes as JPEG at ~0.8 quality.
+ */
+async function resizeAndCompressImage(
+  file: File,
+  maxDimension: number = 1600,
+  quality: number = 0.8,
+): Promise<{ base64: string; sizeMb: number }> {
+  if (!file.type.startsWith('image/')) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        const sizeMb = Number((file.size / (1024 * 1024)).toFixed(2));
+        resolve({ base64: result, sizeMb });
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          const result = reader.result as string;
+          resolve({ base64: result, sizeMb: Number((file.size / (1024 * 1024)).toFixed(2)) });
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+
+        const head = 'data:image/jpeg;base64,';
+        const rawLength = compressedDataUrl.length - head.length;
+        const approxBytes = Math.round((rawLength * 3) / 4);
+        const sizeMb = Number((approxBytes / (1024 * 1024)).toFixed(2));
+
+        resolve({ base64: compressedDataUrl, sizeMb: sizeMb || 0.1 });
+      };
+      img.onerror = () => {
+        const result = reader.result as string;
+        resolve({ base64: result, sizeMb: Number((file.size / (1024 * 1024)).toFixed(2)) });
+      };
+      img.src = reader.result as string;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
@@ -31,7 +102,8 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(100);
   const [uploadedFileName, setUploadedFileName] = useState('hackney_permit.jpg');
-  const [fileSizeMb, setFileSizeMb] = useState(3.5);
+  const [fileSizeMb, setFileSizeMb] = useState(1.2);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -39,31 +111,46 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
     if (!file) return;
 
     setUploadedFileName(file.name);
-    setFileSizeMb(Number((file.size / (1024 * 1024)).toFixed(1)) || 0.5);
+    setUploadError(null);
     setIsUploading(true);
     setProgress(15);
 
-    // Read base64
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const base64Data = reader.result as string;
-      setProgress(55);
-      try {
-        await orbApiClient.attachDocument(token, {
-          type: documentType,
-          fileName: file.name,
-          mimeType: file.type || 'image/jpeg',
-          contentBase64: base64Data,
-        });
-        setProgress(100);
-      } catch (err) {
-        console.warn('API upload error (demo fallback):', err);
-        setProgress(100);
-      } finally {
-        setIsUploading(false);
+    try {
+      // 1. Client-side resize and compression (max 1600px long side, JPEG 0.8)
+      const { base64, sizeMb } = await resizeAndCompressImage(file, 1600, 0.8);
+      setFileSizeMb(sizeMb);
+      setProgress(50);
+
+      // 2. Attach document via API
+      await orbApiClient.attachDocument(token, {
+        type: documentType,
+        fileName: file.name,
+        mimeType: 'image/jpeg',
+        contentBase64: base64,
+      });
+
+      setProgress(100);
+    } catch (err: unknown) {
+      console.warn('API upload error:', err);
+      let errorMsg = 'Upload could not be processed. Please try again.';
+      if (err instanceof ApiError) {
+        if (err.status === 413) {
+          errorMsg = 'File is too large for the 12 MB limit even after compression.';
+        } else if (err.status === 409) {
+          errorMsg = 'Application is already submitted and cannot accept new documents.';
+        } else if (err.status === 410) {
+          errorMsg = 'Your onboarding link has expired. Please request a new invitation.';
+        } else {
+          errorMsg = err.message || errorMsg;
+        }
+      } else if (err instanceof Error) {
+        errorMsg = err.message;
       }
-    };
-    reader.readAsDataURL(file);
+      setUploadError(errorMsg);
+      setProgress(0);
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   return (
@@ -82,6 +169,23 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
             Capture the front of your permit clearly so we can review it quickly.
           </p>
         </div>
+
+        {uploadError && (
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{uploadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-900 hover:underline shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry</span>
+            </button>
+          </div>
+        )}
 
         {/* Capture Frame Section */}
         <div className="space-y-3">
@@ -159,14 +263,14 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
 
         {/* Upload in Progress Card */}
         <div className="space-y-2">
-          <p className="text-[15px] font-semibold text-slate-900">Upload in progress</p>
+          <p className="text-[15px] font-semibold text-slate-900">Upload status</p>
 
           <div className="p-4 rounded-[12px] border border-slate-200/90 bg-white space-y-3">
             {/* Title & Status */}
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-medium text-slate-400">
-                  {progress === 100 ? 'Attached' : 'Uploading'}
+                  {progress === 100 ? 'Attached' : isUploading ? 'Compressing & uploading' : 'Ready to upload'}
                 </p>
                 <p className="text-[14px] font-semibold text-slate-900">{uploadedFileName}</p>
               </div>
@@ -176,10 +280,14 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Ready</span>
                 </span>
-              ) : (
+              ) : isUploading ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] text-xs font-medium">
                   <Clock className="w-3.5 h-3.5 animate-spin" />
-                  <span>Uploading</span>
+                  <span>Processing</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium">
+                  <span>Waiting</span>
                 </span>
               )}
             </div>
@@ -198,7 +306,7 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
             </p>
 
             <p className="text-[12px] text-slate-500 leading-relaxed pt-1 border-t border-slate-50">
-              Slow connection? Keep this page open until the upload finishes. You can resume later
+              Photos are automatically optimized before upload for fast delivery. You can resume later
               using the same link.
             </p>
           </div>
@@ -224,7 +332,7 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
           disabled={progress < 100 || isUploading}
           variant="primary"
         >
-          {isUploading || progress < 100 ? 'Uploading...' : 'Continue to preview'}
+          {isUploading ? 'Uploading...' : 'Continue to preview'}
         </Button>
         <p className="text-center text-[12.5px] text-slate-500 font-normal">
           Your uploaded documents are saved. Resume later using the same link.

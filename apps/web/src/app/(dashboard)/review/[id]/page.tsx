@@ -101,6 +101,8 @@ function ApplicationDetailContent() {
       }
       if (app) {
         setAppData(app);
+        // Record REVIEW_OPENED audit event the first time a signed-in reviewer opens this detail page
+        orbApiClient.recordReviewOpened(id).catch(() => {});
         // Find plate and expiry from extracted fields
         const plate = app.applicant.vehiclePlateNumber || 'ABC-123DE';
         let expiryDate = '01 Nov 2026';
@@ -194,7 +196,7 @@ function ApplicationDetailContent() {
   const nameParts = applicantName.split(/\s+/);
   const initials = nameParts.length >= 2 ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase() : nameParts[0][0].toUpperCase();
   const vehiclePlate = appData?.applicant?.vehiclePlateNumber || 'ABC-123DE';
-  const businessIdName = appData?.businessId === 'bux' ? 'Bux Deliveries' : 'Wheelers Lagos';
+  const businessIdName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
 
   // Compute check results
   const checks: CheckResult[] = appData?.checkResults && appData.checkResults.length > 0

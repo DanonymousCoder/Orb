@@ -16,33 +16,44 @@ import {
   EyeOff,
   ArrowRight,
   ShieldAlert,
+  AlertCircle,
 } from 'lucide-react';
-import { setStaffSession, deriveNameFromEmail } from '@/lib/auth';
+import { setStaffSession } from '@/lib/auth';
+import { orbApiClient } from '@/lib/api-client';
+import { getActiveBusinessConfig } from '@orb/config';
 
 function StaffSignInContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [email, setEmail] = useState('adebayo.ogundipe@wheelers.ng');
-  const [password, setPassword] = useState('password123');
+  const activeBusiness = getActiveBusinessConfig();
+  const displayName = activeBusiness.displayName || activeBusiness.name;
+  const applicantLabel = activeBusiness.applicantLabel || 'drivers';
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password.trim()) return;
     setLoading(true);
-    const name = deriveNameFromEmail(email);
-    const id = `staff:${email.split('@')[0] || 'reviewer'}`;
-    setStaffSession({
-      id,
-      name,
-      email: email.trim(),
-      role: 'Reviewer',
-    });
-    setTimeout(() => {
-      const destination = searchParams?.get('redirect') || '/review';
-      router.push(destination);
-    }, 300);
+    setErrorMessage(null);
+
+    try {
+      const res = await orbApiClient.login(email.trim(), password.trim());
+      if (res?.user) {
+        setStaffSession(res.user, res.token);
+        const destination = searchParams?.get('redirect') || '/review';
+        router.push(destination);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Invalid email or password';
+      setErrorMessage(msg);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -111,7 +122,7 @@ function StaffSignInContent() {
         {/* Bottom Tagline */}
         <div className="flex items-center gap-2.5 text-sm text-white/70">
           <ShieldCheck className="w-4 h-4 text-teal-300" />
-          <span>A private workspace for Wheelers staff</span>
+          <span>A private workspace for {displayName} staff</span>
         </div>
       </div>
 
@@ -121,7 +132,7 @@ function StaffSignInContent() {
         <div className="flex justify-end items-center">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
             <Building2 className="w-4 h-4 text-slate-400" />
-            <span>Wheelers workspace</span>
+            <span>{displayName} workspace</span>
           </div>
         </div>
 
@@ -135,10 +146,17 @@ function StaffSignInContent() {
             Welcome back
           </h2>
           <p className="text-slate-500 text-sm mb-8">
-            Sign in to review driver applications.
+            Sign in to review {displayName} {applicantLabel} applications.
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {errorMessage && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Work email

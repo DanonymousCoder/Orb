@@ -3,6 +3,8 @@ import type { BusinessConfig } from '../schema.js';
 export const wheelersConfig: BusinessConfig = {
   id: 'wheelers',
   name: 'Wheelers Logistics & Mobility',
+  displayName: 'Wheelers',
+  applicantLabel: 'drivers',
   description:
     'Commercial fleet vehicle and driver onboarding requiring full insurance and roadworthiness verification.',
   requiredDocuments: [

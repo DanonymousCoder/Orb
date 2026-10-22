@@ -180,6 +180,16 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         badge: isCleared ? 'Cleared' : isRejected ? 'Rejected' : 'Fix requested',
       };
     }
+    case 'REVIEW_OPENED':
+      return {
+        time,
+        tz,
+        title: 'Review opened by staff',
+        description: `Review opened and workspace loaded by ${event.actor || 'staff reviewer'}.`,
+        actor: `${event.actor || 'Staff Reviewer'} · Reviewer`,
+        icon: UserCheck,
+        iconBg: 'bg-blue-50 text-blue-700 border border-blue-200',
+      };
     default:
       return {
         time,
@@ -230,7 +240,7 @@ export default function ApplicationAuditLogPage() {
   const parts = applicantName.split(/\s+/);
   const initials = parts.length >= 2 ? `${parts[0][0]}${parts[1][0]}`.toUpperCase() : parts[0][0].toUpperCase();
   const plate = appData?.applicant?.vehiclePlateNumber || 'ABC-123DE';
-  const businessName = appData?.businessId === 'bux' ? 'Bux Deliveries' : 'Wheelers Lagos';
+  const businessName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
   const statusDisplay = appData?.status === 'cleared'
     ? 'Cleared'
     : appData?.status === 'rejected'

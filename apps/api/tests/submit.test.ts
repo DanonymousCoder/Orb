@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { DocumentType } from '@orb/shared';
 import { buildApp } from '../src/app.js';
+import { signSession } from '../src/auth/session.js';
 
 // Stub extraction returns fixed expiry dates, so pin "today" to keep these deterministic
 beforeAll(() => {
@@ -15,10 +16,20 @@ afterAll(() => {
 const app = buildApp();
 afterAll(() => app.close());
 
+const staffToken = signSession({
+  id: 'staff:adebayo',
+  name: 'Adebayo Ogundipe',
+  email: 'adebayo.ogundipe@wheelers.ng',
+  role: 'Reviewer',
+});
+
 async function createApplication(overrides: Record<string, string> = {}) {
   const response = await app.inject({
     method: 'POST',
     url: '/applications',
+    headers: {
+      authorization: `Bearer ${staffToken}`,
+    },
     payload: {
       businessId: 'wheelers',
       fullName: 'Adaeze Okafor',
@@ -80,11 +91,11 @@ describe('POST /applications/:id/submit', () => {
   it('flags the application for review when names do not match', async () => {
     // Stub extraction always reads "Adaeze Okafor" off the documents
     const created = await createApplication({ fullName: 'Musa Bello' });
-    await attach(created.id, 'drivers_licence', HASHES.nameMismatch[0]);
-    await attach(created.id, 'vehicle_papers', HASHES.nameMismatch[1]);
-    await attach(created.id, 'receipt', HASHES.nameMismatch[2]);
+    await attach(created.token, 'drivers_licence', HASHES.nameMismatch[0]);
+    await attach(created.token, 'vehicle_papers', HASHES.nameMismatch[1]);
+    await attach(created.token, 'receipt', HASHES.nameMismatch[2]);
 
-    const { application } = (await submit(created.id)).json();
+    const { application } = (await submit(created.token)).json();
 
     expect(application.status).toBe('in_review');
     expect(application.riskLevel).toBe('high');
@@ -97,11 +108,11 @@ describe('POST /applications/:id/submit', () => {
 
   it('flags a receipt image already submitted on another application', async () => {
     const created = await createApplication();
-    await attach(created.id, 'drivers_licence', HASHES.reused[0]);
-    await attach(created.id, 'vehicle_papers', HASHES.reused[1]);
-    await attach(created.id, 'receipt', '3c4d5e6f708192a3'); // fixture app-001's receipt
+    await attach(created.token, 'drivers_licence', HASHES.reused[0]);
+    await attach(created.token, 'vehicle_papers', HASHES.reused[1]);
+    await attach(created.token, 'receipt', '3c4d5e6f708192a3'); // fixture app-001's receipt
 
-    const { application } = (await submit(created.id)).json();
+    const { application } = (await submit(created.token)).json();
 
     expect(application.status).toBe('in_review');
     const reuse = application.checkResults.find((r: { id: string }) =>
@@ -112,24 +123,30 @@ describe('POST /applications/:id/submit', () => {
 
   it('rejects submission while required documents are missing', async () => {
     const created = await createApplication();
-    await attach(created.id, 'drivers_licence', HASHES.missing[0]);
+    await attach(created.token, 'drivers_licence', HASHES.missing[0]);
 
-    const response = await submit(created.id);
+    const response = await submit(created.token);
 
     expect(response.statusCode).toBe(422);
     expect(response.json().missingDocuments).toEqual(['vehicle_papers', 'receipt']);
   });
 
   it('refuses to resubmit an application that already has an outcome', async () => {
-    const response = await submit('app-001'); // fixture: cleared
+    const response = await submit('tok_adaeze_okafor_001'); // fixture: cleared
 
     expect(response.statusCode).toBe(409);
   });
 
-  it('returns 404 for an unknown application', async () => {
+  it('returns 401 for an unknown or missing application token', async () => {
     const response = await submit('app-does-not-exist');
 
-    expect(response.statusCode).toBe(404);
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('rejects submission when called with application ID instead of token', async () => {
+    const created = await createApplication();
+    const response = await submit(created.id);
+    expect(response.statusCode).toBe(401);
   });
 });
 
@@ -138,6 +155,9 @@ describe('POST /applications', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/applications',
+      headers: {
+        authorization: `Bearer ${staffToken}`,
+      },
       payload: { businessId: 'acme', fullName: 'Test User', phoneNumber: '+2348000000000' },
     });
 
@@ -150,24 +170,35 @@ describe('POST /applications/:id/decision & reviewDurationMinutes', () => {
   it('records staff reviewer and computes reviewDurationMinutes from APPLICATION_SUBMITTED', async () => {
     // 1. Create and submit an application
     const created = await createApplication({ fullName: 'Review Duration Test' });
-    await attach(created.id, 'drivers_licence', '1111222233334444');
-    await attach(created.id, 'vehicle_papers', '5555666677778888');
-    await attach(created.id, 'receipt', '99990000aaaabbbb');
+    await attach(created.token, 'drivers_licence', '1111222233334444');
+    await attach(created.token, 'vehicle_papers', '5555666677778888');
+    await attach(created.token, 'receipt', '99990000aaaabbbb');
 
     // Submit at current fake time: 2026-10-20T12:00:00.000Z
-    await submit(created.id);
+    await submit(created.token);
 
     // Advance timer by 5 minutes 30 seconds (5.5 minutes)
     vi.setSystemTime(new Date('2026-10-20T12:05:30.000Z'));
 
-    // 2. Staff records decision with signed-in staff name
+    const token = signSession({
+      id: 'staff:zainab',
+      name: 'Zainab Yusuf',
+      email: 'zainab.yusuf@wheelers.ng',
+      role: 'Reviewer',
+    });
+
+    // 2. Staff records decision with verified session
     const decisionRes = await app.inject({
       method: 'POST',
       url: `/applications/${created.id}/decision`,
+      headers: {
+        authorization: `Bearer ${token}`,
+      },
       payload: {
         decision: 'cleared',
         note: 'Approved after verification',
-        staffId: 'Zainab Yusuf',
+        // Even if an untrusted staffId is in the body, verified session name must be used
+        staffId: 'Malicious Attacker',
       },
     });
 
@@ -186,10 +217,19 @@ describe('POST /applications/:id/decision & reviewDurationMinutes', () => {
     expect(decisionAudit.detail.decision).toBe('cleared');
   });
 
-  it('GET /applications includes mode and reviewDurationMinutes', async () => {
+  it('GET /applications includes mode and reviewDurationMinutes with valid session', async () => {
+    const token = signSession({
+      id: 'staff:zainab',
+      name: 'Zainab Yusuf',
+      email: 'zainab.yusuf@wheelers.ng',
+      role: 'Reviewer',
+    });
     const res = await app.inject({
       method: 'GET',
       url: '/applications',
+      headers: {
+        authorization: `Bearer ${token}`,
+      },
     });
 
     expect(res.statusCode).toBe(200);

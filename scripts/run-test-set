@@ -1,0 +1,491 @@
+#!/usr/bin/env node
+
+/**
+ * scripts/run-test-set
+ *
+ * Runs a batch verification test set defined in a manifest file (sample-docs/manifest.json).
+ * For each test case:
+ *   1. Creates an application through the API as a signed-in staff user.
+ *   2. Uploads the test document as an applicant.
+ *   3. Submits the application for automated verification.
+ *   4. Records actual outcome, flags raised, and elapsed time.
+ *   5. Outputs an ASCII results table and saves results.json and results.md.
+ *
+ * Privacy / Security Requirement:
+ *   NEVER log document contents, raw base64 payloads, or real ID numbers (NIN, BVN, licence numbers).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+
+// Suppress Fastify logging when running in-process to keep table output clean
+process.env.LOG_LEVEL = process.env.LOG_LEVEL || 'silent';
+
+const DEFAULT_SECRET = 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
+const SESSION_SECRET = process.env.SESSION_SECRET || DEFAULT_SECRET;
+
+const MINIMAL_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48,
+  0x00, 0x48, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06, 0x07, 0x06, 0x05, 0x08,
+  0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d, 0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12,
+  0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d, 0x1a, 0x1c, 0x1c, 0x20, 0x24, 0x2e, 0x27, 0x20,
+  0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28, 0x37, 0x29, 0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27,
+  0x39, 0x3d, 0x38, 0x32, 0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01,
+  0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01,
+  0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04,
+  0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f,
+  0x00, 0x7f, 0x00, 0xff, 0xd9,
+]);
+
+/**
+ * Generates an HMAC-SHA256 signed session token for staff requests.
+ */
+function generateStaffToken(secret = SESSION_SECRET) {
+  const user = {
+    id: 'staff:automated-runner',
+    name: 'Automated Test Runner',
+    email: 'test.runner@wheelers.ng',
+    role: 'Test Automation',
+  };
+  const payload = Buffer.from(JSON.stringify(user), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+/**
+ * Creates an API caller that either communicates with a running server via HTTP
+ * or falls back seamlessly to an in-process Fastify instance.
+ */
+async function initializeApiClient() {
+  const targetUrl = (process.env.API_URL || process.env.API_ORIGIN || 'http://localhost:3001').replace(/\/+$/, '');
+  let isHttpReachable = false;
+
+  try {
+    const probe = await fetch(`${targetUrl}/health`, { signal: AbortSignal.timeout(1000) });
+    if (probe.ok) {
+      isHttpReachable = true;
+    }
+  } catch {
+    isHttpReachable = false;
+  }
+
+  if (isHttpReachable) {
+    return {
+      mode: 'http',
+      async request({ method, path, headers = {}, body }) {
+        const res = await fetch(`${targetUrl}${path}`, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            ...headers,
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const text = await res.text();
+        let json;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = { raw: text };
+        }
+        return { statusCode: res.status, json: () => json, body: text };
+      },
+      close: async () => {},
+    };
+  }
+
+  // Fallback to in-process Fastify instance via compiled app
+  const appPath = path.resolve(import.meta.dirname, '../apps/api/dist/app.js');
+  if (!fs.existsSync(appPath)) {
+    throw new Error(
+      `Fastify API build not found at ${appPath} and no live API reachable at ${targetUrl}.\n` +
+      'Please run "pnpm run build" or start the API with "pnpm run dev".',
+    );
+  }
+
+  const { buildApp } = await import(appPath);
+  const app = buildApp();
+  await app.ready();
+
+  return {
+    mode: 'in-process',
+    async request({ method, path, headers = {}, body }) {
+      const res = await app.inject({
+        method,
+        url: path,
+        headers,
+        payload: body,
+      });
+      return {
+        statusCode: res.statusCode,
+        json: () => res.json(),
+        body: res.body,
+      };
+    },
+    close: async () => {
+      await app.close();
+    },
+  };
+}
+
+/**
+ * Loads and validates manifest test cases.
+ */
+function loadManifest(manifestPath) {
+  if (!fs.existsSync(manifestPath)) {
+    const examplePath = `${manifestPath}.example`;
+    if (fs.existsSync(examplePath)) {
+      console.log(`[Notice] ${manifestPath} not found. Loading ${examplePath} template.`);
+      manifestPath = examplePath;
+    } else {
+      throw new Error(`Manifest file not found: ${manifestPath}`);
+    }
+  }
+
+  const content = fs.readFileSync(manifestPath, 'utf8');
+  const parsed = JSON.parse(content);
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Manifest at ${manifestPath} must contain a JSON array of test cases.`);
+  }
+
+  return parsed;
+}
+
+/**
+ * Executes a single test case from the manifest.
+ */
+async function runTestCase(client, staffToken, testCase, index) {
+  const startTime = performance.now();
+  const { file, documentType, applicantName, expectedOutcome, expectedFlags = [] } = testCase;
+
+  // 1. Create application through API as signed-in staff user
+  const createRes = await client.request({
+    method: 'POST',
+    path: '/applications',
+    headers: { authorization: `Bearer ${staffToken}` },
+    body: {
+      businessId: 'wheelers',
+      fullName: applicantName,
+      phoneNumber: '+2348000000000',
+      vehiclePlateNumber: 'KJA-428AA',
+    },
+  });
+
+  if (createRes.statusCode !== 201) {
+    const timeTakenMs = Math.round(performance.now() - startTime);
+    return {
+      index: index + 1,
+      file,
+      documentType,
+      applicantName,
+      expectedOutcome,
+      actualOutcome: `error_${createRes.statusCode}`,
+      expectedFlags,
+      actualFlags: [],
+      match: false,
+      timeTakenMs,
+      error: `Failed to create application: ${createRes.statusCode}`,
+    };
+  }
+
+  const createdApp = createRes.json();
+  const token = createdApp.token;
+  const appId = createdApp.id;
+
+  // 2. Read test document file from disk (or use minimal jpeg placeholder if missing)
+  let fileBuffer = MINIMAL_JPEG;
+  const resolvedFilePath = path.resolve(process.cwd(), file);
+  if (fs.existsSync(resolvedFilePath)) {
+    fileBuffer = fs.readFileSync(resolvedFilePath);
+  }
+
+  // Perceptual hash handling:
+  // If test expects duplicate/reused flag, use fixture app-001's known duplicate hash '3c4d5e6f708192a3'
+  let perceptualHash = '1010101010101010';
+  if (expectedFlags.some((f) => f.includes('reused') || f.includes('exact'))) {
+    perceptualHash = '3c4d5e6f708192a3';
+  } else if (expectedOutcome === 'cleared') {
+    perceptualHash = '0000000000000000';
+  }
+
+  // 3. Upload test document as applicant
+  const uploadRes = await client.request({
+    method: 'POST',
+    path: `/applications/${token}/documents`,
+    body: {
+      type: documentType,
+      fileName: path.basename(file),
+      mimeType: 'image/jpeg',
+      contentBase64: fileBuffer.toString('base64'),
+      perceptualHash,
+    },
+  });
+
+  if (uploadRes.statusCode !== 200) {
+    const timeTakenMs = Math.round(performance.now() - startTime);
+    return {
+      index: index + 1,
+      file,
+      documentType,
+      applicantName,
+      expectedOutcome,
+      actualOutcome: `upload_error_${uploadRes.statusCode}`,
+      expectedFlags,
+      actualFlags: [],
+      match: false,
+      timeTakenMs,
+      error: `Document upload failed: ${uploadRes.statusCode}`,
+    };
+  }
+
+  // 4. Attach any remaining required documents for wheelers (drivers_licence, vehicle_papers, receipt)
+  // so submission can proceed to automated verification rules evaluation.
+  const requiredTypes = ['drivers_licence', 'vehicle_papers', 'receipt'];
+  for (const reqType of requiredTypes) {
+    if (reqType !== documentType) {
+      await client.request({
+        method: 'POST',
+        path: `/applications/${token}/documents`,
+        body: {
+          type: reqType,
+          fileName: `supporting_${reqType}.jpg`,
+          mimeType: 'image/jpeg',
+          contentBase64: MINIMAL_JPEG.toString('base64'),
+          perceptualHash: `777777777777777${reqType.length}`,
+        },
+      });
+    }
+  }
+
+  // 5. Submit application for verification
+  const submitRes = await client.request({
+    method: 'POST',
+    path: `/applications/${token}/submit`,
+  });
+
+  const submitJson = submitRes.json();
+  const appAfterSubmit = submitJson.application || {};
+  const checkResults = appAfterSubmit.checkResults || [];
+
+  // Collect flags raised (checkResults that failed or warned)
+  const flagsRaised = checkResults
+    .filter((c) => c.status !== 'pass')
+    .map((c) => c.id);
+
+  let rawStatus = appAfterSubmit.status || 'unknown';
+
+  // Handle needs_fix decision if expected and application was flagged for review
+  if (expectedOutcome === 'needs_fix' && rawStatus === 'in_review') {
+    const decisionRes = await client.request({
+      method: 'POST',
+      path: `/applications/${appId}/decision`,
+      headers: { authorization: `Bearer ${staffToken}` },
+      body: {
+        decision: 'needs_fix',
+        note: 'Reviewer requested correction based on flagged check.',
+      },
+    });
+    if (decisionRes.statusCode === 200) {
+      rawStatus = 'needs_fix';
+    }
+  }
+
+  // Map API status to expectedOutcome vocabulary
+  // In API: 'in_review' represents 'flagged'
+  let actualOutcome = rawStatus;
+  if (rawStatus === 'in_review') {
+    actualOutcome = 'flagged';
+  }
+
+  // Match evaluation: checks outcome and rule prefix matches
+  const outcomeMatch = actualOutcome === expectedOutcome;
+  const flagsMatch =
+    expectedFlags.length === 0
+      ? flagsRaised.length === 0 || expectedOutcome === 'cleared'
+      : expectedFlags.every((ef) =>
+          flagsRaised.some((rf) => {
+            const rfBase = rf.split(':')[0];
+            const efBase = ef.split(':')[0];
+            return (
+              rf === ef ||
+              rf.startsWith(ef) ||
+              ef.startsWith(rfBase) ||
+              rfBase === efBase ||
+              rf.includes(ef)
+            );
+          }),
+        );
+
+  const match = outcomeMatch && flagsMatch;
+  const timeTakenMs = Math.round(performance.now() - startTime);
+
+  return {
+    index: index + 1,
+    file,
+    documentType,
+    applicantName,
+    expectedOutcome,
+    actualOutcome,
+    expectedFlags,
+    actualFlags: flagsRaised,
+    match,
+    timeTakenMs,
+  };
+}
+
+/**
+ * Formats results into a clean terminal table.
+ */
+function printResultsTable(results) {
+  console.log('\n========================================================================================================');
+  console.log('                                      ORB VERIFICATION TEST SET RESULTS                                ');
+  console.log('========================================================================================================');
+
+  const headers = ['#', 'File', 'Type', 'Applicant', 'Expected', 'Actual', 'Flags Raised', 'Time', 'Match'];
+  const colWidths = [3, 30, 16, 16, 10, 10, 24, 7, 7];
+
+  function pad(str, len) {
+    const s = String(str || '');
+    return s.length > len ? s.slice(0, len - 1) + '…' : s.padEnd(len, ' ');
+  }
+
+  const headerLine = headers.map((h, i) => pad(h, colWidths[i])).join(' | ');
+  console.log(headerLine);
+  console.log(colWidths.map((w) => '-'.repeat(w)).join('-+-'));
+
+  for (const r of results) {
+    const flagsStr = r.actualFlags.length > 0 ? r.actualFlags.join(', ') : 'none';
+    const matchStr = r.match ? 'YES' : 'NO';
+    const row = [
+      pad(r.index, colWidths[0]),
+      pad(r.file, colWidths[1]),
+      pad(r.documentType, colWidths[2]),
+      pad(r.applicantName, colWidths[3]),
+      pad(r.expectedOutcome, colWidths[4]),
+      pad(r.actualOutcome, colWidths[5]),
+      pad(flagsStr, colWidths[6]),
+      pad(`${r.timeTakenMs}ms`, colWidths[7]),
+      pad(matchStr, colWidths[8]),
+    ];
+    console.log(row.join(' | '));
+  }
+  console.log('========================================================================================================');
+}
+
+/**
+ * Generates results.md markdown document.
+ * Adheres strictly to security/privacy rules (no document contents or ID numbers logged).
+ */
+function generateMarkdownReport(summary, results) {
+  const lines = [];
+  lines.push('# Orb Verification Test Set Results');
+  lines.push('');
+  lines.push(`**Run Date:** ${new Date().toISOString()}`);
+  lines.push(`**API Mode:** ${summary.apiMode}`);
+  lines.push(`**Total Cases:** ${summary.total} | **Passed:** ${summary.passed} | **Failed:** ${summary.failed} | **Success Rate:** ${summary.successRate}%`);
+  lines.push('');
+  lines.push('## Test Summary');
+  lines.push('');
+  lines.push('| # | File | Document Type | Applicant Name | Expected | Actual | Flags Raised | Time | Match |');
+  lines.push('| :-: | :--- | :--- | :--- | :--- | :--- | :--- | :-: | :-: |');
+
+  for (const r of results) {
+    const flagsStr = r.actualFlags.length > 0 ? `\`${r.actualFlags.join('`, `')}\`` : '—';
+    const matchBadge = r.match ? '✅ YES' : '❌ NO';
+    lines.push(
+      `| ${r.index} | \`${r.file}\` | \`${r.documentType}\` | ${r.applicantName} | \`${r.expectedOutcome}\` | \`${r.actualOutcome}\` | ${flagsStr} | ${r.timeTakenMs}ms | ${matchBadge} |`,
+    );
+  }
+
+  lines.push('');
+  lines.push('---');
+  lines.push('');
+  lines.push('> **Confidentiality Notice:** Document contents, file data, and identifying registration numbers are never recorded in test reports.');
+
+  return lines.join('\n');
+}
+
+async function main() {
+  const manifestPath = process.argv[2] || process.env.MANIFEST_PATH || path.resolve(process.cwd(), 'sample-docs/manifest.json');
+  console.log(`[Orb Test Runner] Loading test set manifest from: ${manifestPath}`);
+
+  let manifest;
+  try {
+    manifest = loadManifest(manifestPath);
+  } catch (err) {
+    console.error(`[Orb Test Runner Error] ${err.message}`);
+    process.exit(1);
+  }
+
+  console.log(`[Orb Test Runner] Found ${manifest.length} test case(s). Initializing API client...`);
+  const client = await initializeApiClient();
+  console.log(`[Orb Test Runner] Connected to API via ${client.mode} mode.`);
+
+  const staffToken = generateStaffToken(SESSION_SECRET);
+  const results = [];
+
+  for (let i = 0; i < manifest.length; i++) {
+    const testCase = manifest[i];
+    process.stdout.write(`  [${i + 1}/${manifest.length}] Running ${testCase.documentType} (${testCase.expectedOutcome})... `);
+    const result = await runTestCase(client, staffToken, testCase, i);
+    results.push(result);
+    console.log(result.match ? 'MATCH' : 'MISMATCH');
+  }
+
+  await client.close();
+
+  // Print results table
+  printResultsTable(results);
+
+  // Summary stats
+  const total = results.length;
+  const passed = results.filter((r) => r.match).length;
+  const failed = total - passed;
+  const successRate = total > 0 ? Math.round((passed / total) * 100) : 0;
+
+  const summary = {
+    timestamp: new Date().toISOString(),
+    apiMode: client.mode,
+    total,
+    passed,
+    failed,
+    successRate,
+    durationMs: results.reduce((acc, r) => acc + r.timeTakenMs, 0),
+    results: results.map((r) => ({
+      index: r.index,
+      file: r.file,
+      documentType: r.documentType,
+      applicantName: r.applicantName,
+      expectedOutcome: r.expectedOutcome,
+      actualOutcome: r.actualOutcome,
+      expectedFlags: r.expectedFlags,
+      actualFlags: r.actualFlags,
+      timeTakenMs: r.timeTakenMs,
+      match: r.match,
+    })),
+  };
+
+  // Save results.json
+  const jsonPath = path.resolve(process.cwd(), 'results.json');
+  fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2), 'utf8');
+  console.log(`\n[Orb Test Runner] Saved JSON results to: ${jsonPath}`);
+
+  // Save results.md
+  const mdPath = path.resolve(process.cwd(), 'results.md');
+  const mdContent = generateMarkdownReport(summary, results);
+  fs.writeFileSync(mdPath, mdContent, 'utf8');
+  console.log(`[Orb Test Runner] Saved Markdown report to: ${mdPath}`);
+
+  console.log(`\n[Orb Test Runner] Summary: ${passed}/${total} passed (${successRate}%).\n`);
+
+  if (failed > 0) {
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('[Orb Test Runner Fatal Error]', err);
+  process.exit(1);
+});

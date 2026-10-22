@@ -20,6 +20,10 @@ import {
   CheckCircle2,
   XCircle,
   RefreshCw,
+  UserPlus,
+  Copy,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application } from '@orb/shared';
@@ -37,41 +41,86 @@ interface QueueItem {
   status: 'In review' | 'Needs review' | 'Needs fix' | 'Cleared' | 'Rejected';
 }
 
-function computeAverageReviewTime(apps: Application[]): string {
-  const durationsMinutes: number[] = [];
-
-  for (const app of apps) {
-    if (typeof app.reviewDurationMinutes === 'number' && !isNaN(app.reviewDurationMinutes)) {
-      durationsMinutes.push(app.reviewDurationMinutes);
-      continue;
-    }
-
-    if (Array.isArray(app.auditLog)) {
-      const submitEvent = app.auditLog.find((e) => e.type === 'APPLICATION_SUBMITTED');
-      const decisionEvent = [...app.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED');
-      if (submitEvent && decisionEvent) {
-        const start = new Date(submitEvent.timestamp).getTime();
-        const end = new Date(decisionEvent.timestamp).getTime();
-        if (!isNaN(start) && !isNaN(end) && end >= start) {
-          durationsMinutes.push((end - start) / (1000 * 60));
-        }
-      }
-    }
-  }
-
-  if (durationsMinutes.length === 0) {
-    return '—';
-  }
-
-  const avgMinutes = durationsMinutes.reduce((sum, d) => sum + d, 0) / durationsMinutes.length;
-  const totalSecs = Math.round(avgMinutes * 60);
+function formatMinutes(minutes: number): string {
+  const totalSecs = Math.round(minutes * 60);
   const mins = Math.floor(totalSecs / 60);
   const secs = totalSecs % 60;
 
   if (mins === 0) {
     return `${secs}s`;
   }
-  return `${mins}m ${secs}s`;
+  if (mins < 60) {
+    return `${mins}m ${secs}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hours}h ${remMins}m`;
+}
+
+function computeAverageReviewerTime(apps: Application[]): string {
+  const durations: number[] = [];
+
+  for (const app of apps) {
+    if (typeof app.reviewerMinutes === 'number' && !isNaN(app.reviewerMinutes)) {
+      durations.push(app.reviewerMinutes);
+      continue;
+    }
+
+    if (Array.isArray(app.auditLog)) {
+      const openEvent = app.auditLog.find((e) => e.type === 'REVIEW_OPENED');
+      const decisionEvent = [...app.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED');
+      if (openEvent && decisionEvent) {
+        const start = new Date(openEvent.timestamp).getTime();
+        const end = new Date(decisionEvent.timestamp).getTime();
+        if (!isNaN(start) && !isNaN(end) && end >= start) {
+          durations.push((end - start) / (1000 * 60));
+        }
+      }
+    }
+  }
+
+  if (durations.length === 0) return '—';
+  const avg = durations.reduce((sum, d) => sum + d, 0) / durations.length;
+  return formatMinutes(avg);
+}
+
+function computeAverageTurnaround(apps: Application[]): string {
+  const durations: number[] = [];
+
+  for (const app of apps) {
+    if (typeof app.turnaroundMinutes === 'number' && !isNaN(app.turnaroundMinutes)) {
+      durations.push(app.turnaroundMinutes);
+      continue;
+    }
+
+    if (Array.isArray(app.auditLog)) {
+      const submitEvent = app.auditLog.find((e) => e.type === 'APPLICATION_SUBMITTED');
+      const decisionEvent = [...app.auditLog].reverse().find(
+        (e) => e.type === 'STAFF_DECISION_RECORDED' || e.type === 'APPLICATION_CLEARED_AUTOMATICALLY',
+      );
+      if (submitEvent && decisionEvent) {
+        const start = new Date(submitEvent.timestamp).getTime();
+        const end = new Date(decisionEvent.timestamp).getTime();
+        if (!isNaN(start) && !isNaN(end) && end >= start) {
+          durations.push((end - start) / (1000 * 60));
+        }
+      }
+    }
+  }
+
+  if (durations.length === 0) return '—';
+  const avg = durations.reduce((sum, d) => sum + d, 0) / durations.length;
+  return formatMinutes(avg);
+}
+
+function computeClearedAutomaticallyPct(apps: Application[]): string {
+  if (apps.length === 0) return '0%';
+  const autoCleared = apps.filter((app) => {
+    const hasAutoEvent = app.auditLog?.some((e) => e.type === 'APPLICATION_CLEARED_AUTOMATICALLY');
+    const hasStaffDecision = app.auditLog?.some((e) => e.type === 'STAFF_DECISION_RECORDED');
+    return (hasAutoEvent || app.status === 'cleared') && !hasStaffDecision && !app.reviewedBy;
+  }).length;
+  return `${Math.round((autoCleared / apps.length) * 100)}%`;
 }
 
 function mapAppToQueueItem(app: Application): QueueItem {
@@ -82,8 +131,8 @@ function mapAppToQueueItem(app: Application): QueueItem {
       : (parts[0]?.[0] || 'A').toUpperCase();
 
   const businessNames: Record<string, string> = {
-    wheelers: 'Wheelers Lagos',
-    bux: 'Bux Deliveries',
+    wheelers: 'Wheelers',
+    bux: 'Bux',
   };
   const businessName = businessNames[app.businessId] || app.businessId || 'Fleet Partner';
 
@@ -140,6 +189,22 @@ export default function ApplicationReviewQueuePage() {
   const [activeTab, setActiveTab] = useState<'All' | 'Needs review' | 'Needs fix' | 'Cleared'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Create invite modal state
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [inviteBusiness, setInviteBusiness] = useState<'wheelers' | 'bux'>('wheelers');
+  const [inviteFullName, setInviteFullName] = useState('');
+  const [invitePhone, setInvitePhone] = useState('');
+  const [invitePlate, setInvitePlate] = useState('');
+  const [isCreatingInvite, setIsCreatingInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteResult, setInviteResult] = useState<{
+    token: string;
+    link: string;
+    businessName: string;
+    fullName: string;
+  } | null>(null);
+  const [hasCopiedLink, setHasCopiedLink] = useState(false);
+
   const loadLiveApplications = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -162,6 +227,59 @@ export default function ApplicationReviewQueuePage() {
     }
   }, []);
 
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteFullName.trim() || !invitePhone.trim()) return;
+    setIsCreatingInvite(true);
+    setInviteError(null);
+
+    try {
+      const res = await orbApiClient.createApplication({
+        businessId: inviteBusiness,
+        fullName: inviteFullName.trim(),
+        phoneNumber: invitePhone.trim(),
+        vehiclePlateNumber: invitePlate.trim() || undefined,
+      });
+
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://orb.ng';
+      const link = `${origin}/apply/${res.token}`;
+      const bizName = inviteBusiness === 'wheelers' ? 'Wheelers' : 'Bux';
+
+      setInviteResult({
+        token: res.token,
+        link,
+        businessName: bizName,
+        fullName: res.applicant.fullName,
+      });
+
+      loadLiveApplications();
+    } catch (err: unknown) {
+      setInviteError(err instanceof Error ? err.message : 'Failed to create invitation');
+    } finally {
+      setIsCreatingInvite(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!inviteResult) return;
+    try {
+      await navigator.clipboard.writeText(inviteResult.link);
+      setHasCopiedLink(true);
+      setTimeout(() => setHasCopiedLink(false), 2000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const resetInviteForm = () => {
+    setInviteResult(null);
+    setInviteError(null);
+    setInviteFullName('');
+    setInvitePhone('');
+    setInvitePlate('');
+    setIsInviteModalOpen(false);
+  };
+
   useEffect(() => {
     loadLiveApplications();
   }, [loadLiveApplications]);
@@ -171,10 +289,17 @@ export default function ApplicationReviewQueuePage() {
     (item) => item.status === 'In review' || item.status === 'Needs review',
   ).length;
   const clearedCount = items.filter((item) => item.status === 'Cleared').length;
-  const clearedPct = items.length > 0 ? Math.round((clearedCount / items.length) * 100) : 0;
-  const flaggedCount = items.filter((item) => item.flagsCount > 0 || item.risk === 'High').length;
   const needsFixCount = items.filter((item) => item.status === 'Needs fix').length;
-  const avgReviewTime = computeAverageReviewTime(rawApplications);
+
+  const avgReviewerTime = isStubMode
+    ? 'Demo data'
+    : computeAverageReviewerTime(rawApplications);
+  const avgTurnaround = isStubMode
+    ? 'Demo data'
+    : computeAverageTurnaround(rawApplications);
+  const clearedAutoPct = isStubMode
+    ? 'Demo data'
+    : computeClearedAutomaticallyPct(rawApplications);
 
   const filteredItems = items.filter((item) => {
     // Tab filter
@@ -233,7 +358,7 @@ export default function ApplicationReviewQueuePage() {
         </div>
       )}
 
-      {/* Page Title & Timezone Indicator */}
+      {/* Page Title & Timezone Indicator with Create Invite */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-slate-900">
@@ -244,9 +369,20 @@ export default function ApplicationReviewQueuePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
-          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-          <span>20 Oct 2026 · WAT</span>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 mr-1">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <span>20 Oct 2026 · WAT</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsInviteModalOpen(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Create invite</span>
+          </button>
         </div>
       </div>
 
@@ -265,31 +401,55 @@ export default function ApplicationReviewQueuePage() {
         {/* Metric 2 */}
         <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between h-[134px]">
           <div className="flex items-center justify-between text-slate-600">
-            <span className="text-xs font-medium">Cleared automatically %</span>
-            <ShieldCheck className="w-4 h-4 text-[#075E57]" />
+            <span className="text-xs font-medium">Average reviewer time (human reviews only)</span>
+            <Timer className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">{clearedPct}%</div>
-          <div className="text-xs text-slate-400">Of applications checked today</div>
+          <div
+            className={`font-bold tracking-tight ${
+              isStubMode ? 'text-2xl text-slate-600' : 'text-3xl text-slate-900'
+            }`}
+          >
+            {avgReviewerTime}
+          </div>
+          <div className="text-xs text-slate-400">
+            {isStubMode ? 'Stub mode active' : 'Time from detail view to decision'}
+          </div>
         </div>
 
         {/* Metric 3 */}
         <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between h-[134px]">
           <div className="flex items-center justify-between text-slate-600">
-            <span className="text-xs font-medium">Average review time</span>
-            <Timer className="w-4 h-4 text-[#075E57]" />
+            <span className="text-xs font-medium">Average turnaround</span>
+            <Clock className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">{avgReviewTime}</div>
-          <div className="text-xs text-slate-400">Across completed reviews today</div>
+          <div
+            className={`font-bold tracking-tight ${
+              isStubMode ? 'text-2xl text-slate-600' : 'text-3xl text-slate-900'
+            }`}
+          >
+            {avgTurnaround}
+          </div>
+          <div className="text-xs text-slate-400">
+            {isStubMode ? 'Stub mode active' : 'Submit-to-decision time'}
+          </div>
         </div>
 
         {/* Metric 4 */}
         <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between h-[134px]">
           <div className="flex items-center justify-between text-slate-600">
-            <span className="text-xs font-medium">Flagged today</span>
-            <Flag className="w-4 h-4 text-[#075E57]" />
+            <span className="text-xs font-medium">Cleared automatically %</span>
+            <ShieldCheck className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">{flaggedCount}</div>
-          <div className="text-xs text-slate-400">Applications with one or more flags</div>
+          <div
+            className={`font-bold tracking-tight ${
+              isStubMode ? 'text-2xl text-slate-600' : 'text-3xl text-slate-900'
+            }`}
+          >
+            {clearedAutoPct}
+          </div>
+          <div className="text-xs text-slate-400">
+            {isStubMode ? 'Stub mode active' : 'Cleared without human review'}
+          </div>
         </div>
       </div>
 
@@ -591,6 +751,193 @@ export default function ApplicationReviewQueuePage() {
         <span>AI reads. Rules check. Your team decides.</span>
         <span>Sample workspace · All applicants are fictional</span>
       </div>
+
+      {/* Create Invite Modal */}
+      {isInviteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-slate-900 font-semibold text-base">
+                <UserPlus className="w-4 h-4 text-[#075E57]" />
+                <span>Create Applicant Invite</span>
+              </div>
+              <button
+                type="button"
+                onClick={resetInviteForm}
+                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6">
+              {inviteResult ? (
+                <div className="space-y-4 text-center">
+                  <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 mx-auto flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {inviteResult.businessName} Invite Created
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Share this unique onboarding link with {inviteResult.fullName}.
+                    </p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-left space-y-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                      Applicant Link
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={inviteResult.link}
+                        className="w-full text-xs font-mono bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 select-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyLink}
+                        className="px-3 py-1.5 rounded-lg bg-[#075E57] hover:bg-[#054843] text-white text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        {hasCopiedLink ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-between gap-3">
+                    <a
+                      href={inviteResult.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs text-[#075E57] hover:underline font-medium"
+                    >
+                      <span>Open link</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={resetInviteForm}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleCreateInvite} className="space-y-4">
+                  {inviteError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{inviteError}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Business Fleet
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInviteBusiness('wheelers')}
+                        className={`py-2 px-3 rounded-xl border text-xs font-medium text-center transition-all ${
+                          inviteBusiness === 'wheelers'
+                            ? 'bg-[#075E57] text-white border-[#075E57]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Wheelers
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInviteBusiness('bux')}
+                        className={`py-2 px-3 rounded-xl border text-xs font-medium text-center transition-all ${
+                          inviteBusiness === 'bux'
+                            ? 'bg-[#075E57] text-white border-[#075E57]'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        Bux
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Applicant Full Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Babatunde Balogun"
+                      value={inviteFullName}
+                      onChange={(e) => setInviteFullName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Phone Number
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="e.g. +234 803 123 4567"
+                      value={invitePhone}
+                      onChange={(e) => setInvitePhone(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Vehicle Plate Number (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. LAG-402-AA"
+                      value={invitePlate}
+                      onChange={(e) => setInvitePlate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"
+                    />
+                  </div>
+
+                  <div className="pt-2 flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={resetInviteForm}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isCreatingInvite}
+                      className="px-4 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors"
+                    >
+                      {isCreatingInvite ? 'Generating...' : 'Generate Invite Link'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

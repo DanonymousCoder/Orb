@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import {
   DOCUMENT_TYPES,
@@ -20,6 +21,35 @@ import { extractFields, ExtractionError } from '../extraction/gemini.js';
 import { getKycProvider } from '../providers/kyc.stub.js';
 import { getObjectStorage, StorageError } from '../providers/storage.js';
 import { findMissingDocuments, runVerification } from '../orchestration/index.js';
+import { extractAndVerifySession } from '../auth/session.js';
+import { createRateLimiter } from '../auth/rate-limit.js';
+
+const validateRateLimiter = createRateLimiter({
+  name: 'applicant-validate',
+  envVarMax: 'RATE_LIMIT_VALIDATE_MAX',
+  envVarWindowMs: 'RATE_LIMIT_VALIDATE_WINDOW_MS',
+  windowMs: 60 * 1000,
+  max: 60,
+  message: 'Too many verification requests. Please wait a moment and try again.',
+});
+
+const documentsRateLimiter = createRateLimiter({
+  name: 'applicant-documents',
+  envVarMax: 'RATE_LIMIT_DOCUMENTS_MAX',
+  envVarWindowMs: 'RATE_LIMIT_DOCUMENTS_WINDOW_MS',
+  windowMs: 60 * 1000,
+  max: 30,
+  message: 'Too many document uploads. Please wait a moment and try again.',
+});
+
+const submitRateLimiter = createRateLimiter({
+  name: 'applicant-submit',
+  envVarMax: 'RATE_LIMIT_SUBMIT_MAX',
+  envVarWindowMs: 'RATE_LIMIT_SUBMIT_WINDOW_MS',
+  windowMs: 60 * 1000,
+  max: 15,
+  message: 'Too many submission requests. Please wait a moment and try again.',
+});
 
 // In-memory application store initialized with stub samples
 const applicationStore: Map<string, Application> = new Map(
@@ -34,6 +64,15 @@ function findApplication(idOrToken: string): Application | undefined {
     applicationStore.get(idOrToken) ||
     Array.from(applicationStore.values()).find((a) => a.token === idOrToken)
   );
+}
+
+export function findApplicationByToken(token: string): Application | undefined {
+  if (!token || typeof token !== 'string') return undefined;
+  return Array.from(applicationStore.values()).find((a) => a.token === token);
+}
+
+function isSubmittedStatus(status: ApplicationStatus): boolean {
+  return status === 'cleared' || status === 'rejected' || status === 'in_review';
 }
 
 // Document hashes from every other application, for cross-applicant reuse detection
@@ -67,13 +106,68 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
   const kycProvider = getKycProvider();
   const storage = getObjectStorage();
 
-  // GET /applications - list all applications with optional filtering
+  // GET /apply/validate/:token - validate applicant onboarding token (rate limited)
+  fastify.get<{
+    Params: { token: string };
+  }>('/apply/validate/:token', { preHandler: [validateRateLimiter] }, async (req, reply) => {
+    const token = req.params.token;
+    const app = findApplicationByToken(token);
+
+    if (!app) {
+      return reply.status(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: 'Application token is invalid or does not exist',
+      });
+    }
+
+    if (app.tokenExpiresAt && new Date(app.tokenExpiresAt).getTime() < Date.now()) {
+      return reply.status(410).send({
+        statusCode: 410,
+        error: 'Gone',
+        message: 'Application link has expired. Please request a new invite.',
+      });
+    }
+
+    if (isSubmittedStatus(app.status)) {
+      return reply.status(409).send({
+        statusCode: 409,
+        error: 'Conflict',
+        message: `Application has already been submitted (status: ${app.status}).`,
+      });
+    }
+
+    return {
+      valid: true,
+      applicationId: app.id,
+      businessId: app.businessId,
+      status: app.status,
+      decisionNote: app.decisionNote,
+      documents: app.documents.map((d) => ({
+        id: d.id,
+        type: d.type,
+        fileName: d.fileName,
+      })),
+      applicant: {
+        fullName: app.applicant.fullName,
+        phoneNumber: app.applicant.phoneNumber,
+      },
+      expiresAt: app.tokenExpiresAt,
+    };
+  });
+
+  // GET /applications - list all applications with optional filtering (review queue route)
   fastify.get<{
     Querystring: {
       businessId?: string;
       status?: ApplicationStatus;
     };
-  }>('/applications', async (req) => {
+  }>('/applications', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+
     let apps = Array.from(applicationStore.values());
 
     if (req.query.businessId) {
@@ -90,21 +184,25 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  // GET /applications/:id - get application by ID or token
+  // GET /applications/:id - get application by ID (staff review route, session required)
   fastify.get<{
     Params: { id: string };
   }>('/applications/:id', async (req, reply) => {
-    const idOrToken = req.params.id;
-    const app = findApplication(idOrToken);
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required to view application details');
+    }
+
+    const app = findApplication(req.params.id);
 
     if (!app) {
-      return reply.notFound(`Application "${idOrToken}" not found`);
+      return reply.notFound(`Application "${req.params.id}" not found`);
     }
 
     return app;
   });
 
-  // POST /applications - create a new draft application
+  // POST /applications - create a new draft application (staff-only route)
   fastify.post<{
     Body: {
       businessId: string;
@@ -114,6 +212,11 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       vehiclePlateNumber?: string;
     };
   }>('/applications', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required to create applications');
+    }
+
     const { businessId, fullName, phoneNumber, email, vehiclePlateNumber } = req.body;
 
     if (!businessId || !fullName || !phoneNumber) {
@@ -127,19 +230,22 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const id = `app-${Date.now()}`;
-    const token = `tok_${Math.random().toString(36).substring(2, 12)}`;
+    const token = `tok_${crypto.randomBytes(24).toString('base64url')}`;
     const now = new Date().toISOString();
+    // 7-day token expiration
+    const tokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const auditEvent: AuditEvent = {
       type: 'APPLICATION_CREATED',
-      actor: 'applicant',
+      actor: session.name,
       timestamp: now,
-      detail: { businessId, fullName },
+      detail: { businessId, fullName, createdBy: session.email },
     };
 
     const newApp: Application = {
       id,
       token,
+      tokenExpiresAt,
       businessId,
       applicant: {
         id: `usr-${Date.now()}`,
@@ -162,7 +268,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     return newApp;
   });
 
-  // POST /applications/:id/documents - upload/attach document to application
+  // POST /applications/:id/documents - upload/attach document to application (requires applicant token, rate limited)
   fastify.post<{
     Params: { id: string };
     Body: {
@@ -173,12 +279,28 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       /** Raw base64 or a data URL. Required when API_MODE=live. */
       contentBase64?: string;
     };
-  }>('/applications/:id/documents', { bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
-    const id = req.params.id;
-    const app = findApplication(id);
+  }>('/applications/:id/documents', { bodyLimit: 12 * 1024 * 1024, preHandler: [documentsRateLimiter] }, async (req, reply) => {
+    const token = req.params.id;
+    const app = findApplicationByToken(token);
 
     if (!app) {
-      return reply.notFound(`Application "${id}" not found`);
+      return reply.unauthorized('Valid applicant token required to attach documents');
+    }
+
+    if (app.tokenExpiresAt && new Date(app.tokenExpiresAt).getTime() < Date.now()) {
+      return reply.status(410).send({
+        statusCode: 410,
+        error: 'Gone',
+        message: 'Application link has expired',
+      });
+    }
+
+    if (isSubmittedStatus(app.status)) {
+      return reply.status(409).send({
+        statusCode: 409,
+        error: 'Conflict',
+        message: `Application has already been submitted (status: ${app.status}) and cannot accept new documents`,
+      });
     }
 
     const { type, fileName, mimeType, perceptualHash, contentBase64 } = req.body;
@@ -269,17 +391,26 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  // POST /applications/:id/submit - run the rules pipeline and route to cleared or staff review
+  // POST /applications/:id/submit - run the rules pipeline and route to cleared or staff review (requires applicant token, rate limited)
   fastify.post<{
     Params: { id: string };
-  }>('/applications/:id/submit', async (req, reply) => {
-    const app = findApplication(req.params.id);
+  }>('/applications/:id/submit', { preHandler: [submitRateLimiter] }, async (req, reply) => {
+    const token = req.params.id;
+    const app = findApplicationByToken(token);
 
     if (!app) {
-      return reply.notFound(`Application "${req.params.id}" not found`);
+      return reply.unauthorized('Valid applicant token required to submit application');
     }
 
-    if (!SUBMITTABLE_STATUSES.includes(app.status)) {
+    if (app.tokenExpiresAt && new Date(app.tokenExpiresAt).getTime() < Date.now()) {
+      return reply.status(410).send({
+        statusCode: 410,
+        error: 'Gone',
+        message: 'Application link has expired',
+      });
+    }
+
+    if (!SUBMITTABLE_STATUSES.includes(app.status) || isSubmittedStatus(app.status)) {
       return reply.conflict(`Application is ${app.status} and cannot be submitted again`);
     }
 
@@ -347,15 +478,53 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  // POST /applications/:id/decision - staff review decision
+  // POST /applications/:id/review-opened - records REVIEW_OPENED first time reviewer opens detail page
+  fastify.post<{
+    Params: { id: string };
+  }>('/applications/:id/review-opened', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+
+    const id = req.params.id;
+    const app = applicationStore.get(id);
+    if (!app) {
+      return reply.notFound(`Application "${id}" not found`);
+    }
+
+    // Only record the first time a signed-in reviewer opens the application
+    const alreadyOpened = app.auditLog.some((e) => e.type === 'REVIEW_OPENED');
+    if (!alreadyOpened) {
+      const now = new Date().toISOString();
+      app.auditLog.push({
+        type: 'REVIEW_OPENED',
+        actor: session.name,
+        timestamp: now,
+        detail: { reviewerId: session.id, reviewerEmail: session.email },
+      });
+      app.updatedAt = now;
+    }
+
+    return {
+      message: 'Review opened event recorded',
+      application: app,
+    };
+  });
+
+  // POST /applications/:id/decision - staff review decision (requires valid session)
   fastify.post<{
     Params: { id: string };
     Body: {
       decision: 'cleared' | 'needs_fix' | 'rejected';
       note?: string;
-      staffId?: string;
     };
   }>('/applications/:id/decision', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required to record a decision');
+    }
+
     const id = req.params.id;
     const app = applicationStore.get(id);
 
@@ -363,35 +532,172 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.notFound(`Application "${id}" not found`);
     }
 
-    const { decision, note, staffId = 'staff:reviewer' } = req.body;
+    const { decision, note } = req.body || {};
     if (!decision || !['cleared', 'needs_fix', 'rejected'].includes(decision)) {
       return reply.badRequest('Valid decision (cleared, needs_fix, rejected) is required');
     }
 
     const now = new Date().toISOString();
-    app.status = decision;
-    app.decisionNote = note;
-    app.reviewedBy = staffId;
-    app.reviewedAt = now;
-    app.updatedAt = now;
+    const endMs = new Date(now).getTime();
 
-    // Compute review duration in minutes from APPLICATION_SUBMITTED to now
-    const submitEvent = [...app.auditLog].reverse().find((e) => e.type === 'APPLICATION_SUBMITTED');
-    let reviewDurationMinutes: number | undefined;
-    if (submitEvent) {
-      const startMs = new Date(submitEvent.timestamp).getTime();
-      const endMs = new Date(now).getTime();
+    // 1. reviewerMinutes: time from REVIEW_OPENED to STAFF_DECISION_RECORDED
+    const reviewOpenedEvent = app.auditLog.find((e) => e.type === 'REVIEW_OPENED');
+    let reviewerMinutes: number | undefined;
+    if (reviewOpenedEvent) {
+      const startMs = new Date(reviewOpenedEvent.timestamp).getTime();
       if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
-        reviewDurationMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
+        reviewerMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
       }
     }
-    app.reviewDurationMinutes = reviewDurationMinutes;
+
+    // 2. turnaroundMinutes: time from APPLICATION_SUBMITTED to STAFF_DECISION_RECORDED
+    const submitEvent = [...app.auditLog].reverse().find((e) => e.type === 'APPLICATION_SUBMITTED');
+    let turnaroundMinutes: number | undefined;
+    if (submitEvent) {
+      const startMs = new Date(submitEvent.timestamp).getTime();
+      if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
+        turnaroundMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
+      }
+    }
+
+    // Reviewer name is taken strictly from verified session, never from request body
+    const reviewerName = session.name;
+
+    app.status = decision;
+    app.decisionNote = note;
+    app.reviewedBy = reviewerName;
+    app.reviewedAt = now;
+    app.updatedAt = now;
+    app.reviewerMinutes = reviewerMinutes;
+    app.turnaroundMinutes = turnaroundMinutes;
+    app.reviewDurationMinutes = reviewerMinutes ?? turnaroundMinutes;
 
     app.auditLog.push({
       type: 'STAFF_DECISION_RECORDED',
-      actor: staffId,
+      actor: reviewerName,
       timestamp: now,
-      detail: { decision, note, reviewDurationMinutes },
+      detail: {
+        decision,
+        note,
+        reviewerMinutes,
+        turnaroundMinutes,
+        reviewDurationMinutes: reviewerMinutes ?? turnaroundMinutes,
+      },
+    });
+
+    return {
+      message: `Application marked as ${decision}`,
+      application: app,
+    };
+  });
+
+  // /review namespace data routes
+  fastify.get('/review/applications', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+    const apps = Array.from(applicationStore.values());
+    return {
+      total: apps.length,
+      applications: apps,
+      mode: process.env.API_MODE || 'stub',
+    };
+  });
+
+  fastify.get<{ Params: { id: string } }>('/review/applications/:id', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+    const app = findApplication(req.params.id);
+    if (!app) {
+      return reply.notFound(`Application "${req.params.id}" not found`);
+    }
+    return app;
+  });
+
+  fastify.post<{ Params: { id: string } }>('/review/applications/:id/open', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+    const app = applicationStore.get(req.params.id);
+    if (!app) {
+      return reply.notFound(`Application "${req.params.id}" not found`);
+    }
+    if (!app.auditLog.some((e) => e.type === 'REVIEW_OPENED')) {
+      const now = new Date().toISOString();
+      app.auditLog.push({
+        type: 'REVIEW_OPENED',
+        actor: session.name,
+        timestamp: now,
+        detail: { reviewerId: session.id, reviewerEmail: session.email },
+      });
+      app.updatedAt = now;
+    }
+    return { message: 'Review opened event recorded', application: app };
+  });
+
+  fastify.post<{
+    Params: { id: string };
+    Body: { decision: 'cleared' | 'needs_fix' | 'rejected'; note?: string };
+  }>('/review/applications/:id/decision', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required to record a decision');
+    }
+    const id = req.params.id;
+    const app = applicationStore.get(id);
+    if (!app) return reply.notFound(`Application "${id}" not found`);
+
+    const { decision, note } = req.body || {};
+    if (!decision || !['cleared', 'needs_fix', 'rejected'].includes(decision)) {
+      return reply.badRequest('Valid decision (cleared, needs_fix, rejected) is required');
+    }
+
+    const now = new Date().toISOString();
+    const endMs = new Date(now).getTime();
+
+    const reviewOpenedEvent = app.auditLog.find((e) => e.type === 'REVIEW_OPENED');
+    let reviewerMinutes: number | undefined;
+    if (reviewOpenedEvent) {
+      const startMs = new Date(reviewOpenedEvent.timestamp).getTime();
+      if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
+        reviewerMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
+      }
+    }
+
+    const submitEvent = [...app.auditLog].reverse().find((e) => e.type === 'APPLICATION_SUBMITTED');
+    let turnaroundMinutes: number | undefined;
+    if (submitEvent) {
+      const startMs = new Date(submitEvent.timestamp).getTime();
+      if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
+        turnaroundMinutes = Number(((endMs - startMs) / (1000 * 60)).toFixed(1));
+      }
+    }
+
+    const reviewerName = session.name;
+    app.status = decision;
+    app.decisionNote = note;
+    app.reviewedBy = reviewerName;
+    app.reviewedAt = now;
+    app.updatedAt = now;
+    app.reviewerMinutes = reviewerMinutes;
+    app.turnaroundMinutes = turnaroundMinutes;
+    app.reviewDurationMinutes = reviewerMinutes ?? turnaroundMinutes;
+
+    app.auditLog.push({
+      type: 'STAFF_DECISION_RECORDED',
+      actor: reviewerName,
+      timestamp: now,
+      detail: {
+        decision,
+        note,
+        reviewerMinutes,
+        turnaroundMinutes,
+        reviewDurationMinutes: reviewerMinutes ?? turnaroundMinutes,
+      },
     });
 
     return {

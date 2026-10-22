@@ -1,11 +1,8 @@
-export interface StaffUser {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-}
+import type { StaffUser } from '@orb/shared';
+import { STAFF_SESSION_COOKIE } from '@orb/shared';
 
-export const STAFF_SESSION_COOKIE = 'orb_staff_session';
+export type { StaffUser };
+export { STAFF_SESSION_COOKIE };
 
 export const KNOWN_STAFF: Record<string, { name: string; role: string }> = {
   'chioma.eze@wheelers.ng': { name: 'Chioma Eze', role: 'Senior Reviewer' },
@@ -27,23 +24,35 @@ export function deriveNameFromEmail(email: string): string {
 }
 
 export function getStaffSession(): StaffUser | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(new RegExp(`(^|;\\s*)(${STAFF_SESSION_COOKIE})=([^;]*)`));
-  if (!match) return null;
+  if (typeof window === 'undefined') return null;
   try {
-    return JSON.parse(decodeURIComponent(match[3]));
+    const stored = localStorage.getItem('orb_staff_user');
+    if (stored) return JSON.parse(stored) as StaffUser;
   } catch {
-    return null;
+    // ignore
+  }
+  return null;
+}
+
+export function setStaffSession(user: StaffUser, token?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('orb_staff_user', JSON.stringify(user));
+    if (token) {
+      localStorage.setItem('orb_staff_token', token);
+    }
+  } catch {
+    // ignore
   }
 }
 
-export function setStaffSession(user: StaffUser): void {
-  if (typeof document === 'undefined') return;
-  const value = encodeURIComponent(JSON.stringify(user));
-  document.cookie = `${STAFF_SESSION_COOKIE}=${value}; path=/; max-age=604800; SameSite=Lax`;
+export function clearStaffSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('orb_staff_user');
+    localStorage.removeItem('orb_staff_token');
+  } catch {
+    // ignore
+  }
 }
 
-export function clearStaffSession(): void {
-  if (typeof document === 'undefined') return;
-  document.cookie = `${STAFF_SESSION_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
-}

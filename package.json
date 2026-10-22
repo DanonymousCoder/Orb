@@ -12,6 +12,7 @@
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
     "test": "pnpm -r run test",
+    "test:set": "scripts/run-test-set",
     "typecheck": "pnpm -r run typecheck",
     "prepare": "simple-git-hooks"
   },

@@ -4,9 +4,35 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const isProd = process.env.NODE_ENV === 'production';
+const rawApiOrigin = process.env.API_ORIGIN;
+
+if (isProd && !rawApiOrigin) {
+  throw new Error(
+    'Missing required environment variable API_ORIGIN in production. ' +
+      'Next.js rewrites require API_ORIGIN (e.g. "https://api.orb.ng") ' +
+      'to proxy first-party /api/* requests to the Fastify API backend. ' +
+      'Please set API_ORIGIN in your production environment configuration.',
+  );
+}
+
+const apiOrigin =
+  rawApiOrigin ||
+  process.env.INTERNAL_API_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:3001';
+
 const nextConfig: NextConfig = {
-  transpilePackages: ['@orb/shared'],
+  transpilePackages: ['@orb/shared', '@orb/config'],
   outputFileTracingRoot: path.resolve(__dirname, '../../'),
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: `${apiOrigin.replace(/\/+$/, '')}/:path*`,
+      },
+    ];
+  },
 };
 
 export default nextConfig;
