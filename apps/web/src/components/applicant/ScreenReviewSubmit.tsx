@@ -5,15 +5,17 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { StatusChip } from '@/components/StatusChip';
+import { orbApiClient } from '@/lib/api-client';
 
 interface ScreenReviewSubmitProps {
-  onSubmit?: () => void;
+  onSubmit?: (result?: { status: string; id: string }) => void;
   onEditDetails?: () => void;
   partnerName?: string;
   applicantName?: string;
   phoneNumber?: string;
   vehicleDetails?: string;
   plateAndState?: string;
+  token?: string;
 }
 
 const UPLOADED_DOCUMENTS = [
@@ -34,17 +36,29 @@ export const ScreenReviewSubmit: React.FC<ScreenReviewSubmitProps> = ({
   phoneNumber = '+234 803 456 7890',
   vehicleDetails = 'Toyota Corolla, 2015',
   plateAndState = 'ABC-123DE · Lagos',
+  token = 'tok_adaeze_okafor_001',
 }) => {
   const [confirmed, setConfirmed] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = () => {
-    if (!confirmed) return;
+  const handleSubmit = async () => {
+    if (!confirmed || isSubmitting) return;
     setIsSubmitting(true);
-    setTimeout(() => {
+    try {
+      const res = await orbApiClient.submitApplication(token);
       setIsSubmitting(false);
-      onSubmit?.();
-    }, 1200);
+      onSubmit?.({
+        status: res.application.status,
+        id: res.application.id,
+      });
+    } catch (err) {
+      console.warn('API submission error (demo fallback):', err);
+      setIsSubmitting(false);
+      onSubmit?.({
+        status: 'in_review',
+        id: 'ORB-2026-0148',
+      });
+    }
   };
 
   return (

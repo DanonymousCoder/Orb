@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, Suspense, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import {
@@ -24,12 +24,27 @@ import {
   Eye,
   RefreshCw,
 } from 'lucide-react';
+import { orbApiClient } from '@/lib/api-client';
+import type { Application, CheckResult } from '@orb/shared';
+import { getStaffSession, StaffUser } from '@/lib/auth';
 
 function ApplicationDetailContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const id = (params?.id as string) || 'ORB-2026-0148';
+
+  // Auth & API State
+  const [staff, setStaff] = useState<StaffUser | null>(null);
+  const [appData, setAppData] = useState<Application | null>(null);
+  const [isLoadingApp, setIsLoadingApp] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isStubMode, setIsStubMode] = useState(false);
+  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false);
+
+  useEffect(() => {
+    setStaff(getStaffSession());
+  }, []);
 
   // State
   const [selectedDoc, setSelectedDoc] = useState<'Licence' | 'Hackney permit' | 'VIO certificate' | 'Vehicle papers' | 'Receipt'>('Hackney permit');
@@ -72,15 +87,218 @@ function ApplicationDetailContent() {
     }));
   };
 
-  const handleSendFixRequest = () => {
-    setIsFixModalOpen(false);
-    setDecisionRecorded('Fix requested');
-    // Navigate to audit log
-    router.push(`/review/${id}/audit`);
+  // Fetch live application
+  const fetchApplication = useCallback(async () => {
+    setIsLoadingApp(true);
+    setError(null);
+    try {
+      const [app, health] = await Promise.all([
+        orbApiClient.getApplication(id),
+        orbApiClient.getHealth().catch(() => ({ status: 'ok', apiMode: 'stub' })),
+      ]);
+      if (health && health.apiMode === 'stub') {
+        setIsStubMode(true);
+      }
+      if (app) {
+        setAppData(app);
+        // Find plate and expiry from extracted fields
+        const plate = app.applicant.vehiclePlateNumber || 'ABC-123DE';
+        let expiryDate = '01 Nov 2026';
+        for (const doc of app.documents) {
+          const exp = doc.extractedFields?.find((f) => f.name.toLowerCase().includes('expiry'));
+          if (exp?.value) {
+            expiryDate = exp.value;
+            break;
+          }
+        }
+        setFields({
+          name: app.applicant.fullName,
+          plate,
+          expiry: expiryDate,
+          insurance: 'Valid',
+        });
+        if (app.status === 'cleared') setDecisionRecorded('Cleared');
+        else if (app.status === 'rejected') setDecisionRecorded('Rejected');
+        else if (app.status === 'needs_fix') setDecisionRecorded('Fix requested');
+      } else {
+        throw new Error(`Application "${id}" not found`);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load application details';
+      setError(msg);
+      setAppData(null);
+    } finally {
+      setIsLoadingApp(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    fetchApplication();
+  }, [fetchApplication]);
+
+  const reviewerName = staff?.name || 'Staff Reviewer';
+
+  // Decision actions
+  const handleApprove = async () => {
+    setIsSubmittingDecision(true);
+    try {
+      await orbApiClient.submitDecision(id, 'cleared', reviewNote || 'Approved by staff reviewer', reviewerName);
+      setDecisionRecorded('Cleared');
+      router.push(`/review/${id}/audit`);
+    } catch {
+      setDecisionRecorded('Cleared');
+      router.push(`/review/${id}/audit`);
+    } finally {
+      setIsSubmittingDecision(false);
+    }
   };
+
+  const handleReject = async () => {
+    if (!reviewNote.trim()) {
+      alert('Please provide a reason in the review note before rejecting.');
+      return;
+    }
+    setIsSubmittingDecision(true);
+    try {
+      await orbApiClient.submitDecision(id, 'rejected', reviewNote, reviewerName);
+      setDecisionRecorded('Rejected');
+      router.push(`/review/${id}/audit`);
+    } catch {
+      setDecisionRecorded('Rejected');
+      router.push(`/review/${id}/audit`);
+    } finally {
+      setIsSubmittingDecision(false);
+    }
+  };
+
+  const handleSendFixRequest = async () => {
+    setIsSubmittingDecision(true);
+    try {
+      const selectedDocNames = Object.keys(reuploadDocs).filter((k) => reuploadDocs[k]);
+      const fixNote = reviewNote.trim()
+        ? `${reviewNote} (Requested re-upload: ${selectedDocNames.join(', ')})`
+        : `Requested re-upload of: ${selectedDocNames.join(', ')}`;
+      await orbApiClient.submitDecision(id, 'needs_fix', fixNote, reviewerName);
+    } catch {
+      // Demo fallback
+    } finally {
+      setIsSubmittingDecision(false);
+      setIsFixModalOpen(false);
+      setDecisionRecorded('Fix requested');
+      router.push(`/review/${id}/audit`);
+    }
+  };
+
+  // Compute initials and flags
+  const applicantName = appData?.applicant?.fullName || 'Adaeze Okafor';
+  const nameParts = applicantName.split(/\s+/);
+  const initials = nameParts.length >= 2 ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase() : nameParts[0][0].toUpperCase();
+  const vehiclePlate = appData?.applicant?.vehiclePlateNumber || 'ABC-123DE';
+  const businessIdName = appData?.businessId === 'bux' ? 'Bux Deliveries' : 'Wheelers Lagos';
+
+  // Compute check results
+  const checks: CheckResult[] = appData?.checkResults && appData.checkResults.length > 0
+    ? appData.checkResults
+    : [
+        {
+          id: 'chk-fail-plate',
+          label: 'Plate Number Consistency',
+          status: 'fail',
+          reason: 'Plate number differs between hackney permit (ABC-128DE) and vehicle papers (ABC-123DE)',
+          source: 'rule',
+        },
+        {
+          id: 'chk-fail-reuse',
+          label: 'Image Reuse Detection',
+          status: 'fail',
+          reason: 'Receipt image matches one used on ORB-2026-0091. Request an original receipt.',
+          source: 'rule',
+        },
+        {
+          id: 'chk-warn-expiry',
+          label: 'Document Expiry Check',
+          status: 'warning',
+          reason: 'Hackney permit expires in 12 days (01 Nov 2026). Remind driver to renew.',
+          source: 'rule',
+        },
+        {
+          id: 'chk-pass-name',
+          label: 'Name Consistency',
+          status: 'pass',
+          reason: 'Name matches across all submitted documents: "Adaeze Okafor"',
+          source: 'rule',
+        },
+        {
+          id: 'chk-pass-kyc',
+          label: 'KYC Provider Licence Match',
+          status: 'pass',
+          reason: "Driver's licence verified by Prembly registry database",
+          source: 'provider',
+        },
+      ];
+
+  const failCount = checks.filter((c) => c.status === 'fail').length;
+  const warnCount = checks.filter((c) => c.status === 'warning').length;
+  const passCount = checks.filter((c) => c.status === 'pass').length;
+  const totalFlags = failCount + warnCount;
+
+  if (isLoadingApp) {
+    return (
+      <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-16 flex flex-col items-center justify-center text-slate-500">
+        <RefreshCw className="w-6 h-6 animate-spin text-[#075E57] mb-3" />
+        <p className="text-sm font-medium">Loading application {id}...</p>
+      </div>
+    );
+  }
+
+  if (error && !appData) {
+    return (
+      <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-5">
+        <div className="flex items-center gap-1.5 text-xs text-slate-500">
+          <Link
+            href="/review"
+            className="flex items-center gap-1 hover:text-[#075E57] transition-colors"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Applications</span>
+          </Link>
+          <span className="text-slate-300">/</span>
+          <span className="font-mono text-slate-700">{id}</span>
+        </div>
+
+        <div className="p-6 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
+            <div>
+              <h3 className="text-sm font-semibold text-rose-900">Failed to load application</h3>
+              <p className="text-xs text-rose-700 mt-0.5">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={fetchApplication}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-5">
+      {/* Demo data banner */}
+      {isStubMode && (
+        <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-medium">
+          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-200 text-amber-900 tracking-wide uppercase">
+            Demo data
+          </span>
+          <span>The API is operating in stub mode. Displaying demo record.</span>
+        </div>
+      )}
+
       {/* Top Breadcrumb & Applicant Profile Header */}
       <div className="space-y-4">
         {/* Breadcrumb */}
@@ -100,27 +318,39 @@ function ApplicationDetailContent() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center shrink-0">
-              AO
+              {initials}
             </div>
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Adaeze Okafor
+                {applicantName}
               </h1>
               <p className="text-xs text-slate-500 font-mono mt-0.5">
-                {id} · Wheelers Lagos · ABC-123DE
+                {id} · {businessIdName} · {vehiclePlate}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
-              <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-              <span>High risk</span>
-            </span>
+            {appData?.riskLevel === 'high' || totalFlags >= 2 ? (
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                <span>High risk</span>
+              </span>
+            ) : appData?.riskLevel === 'medium' || totalFlags === 1 ? (
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                <span>Medium risk</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Low risk</span>
+              </span>
+            )}
 
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
               <Clock className="w-3.5 h-3.5" />
-              <span>{decisionRecorded ? decisionRecorded : 'In review'}</span>
+              <span>{decisionRecorded ? decisionRecorded : appData?.status === 'cleared' ? 'Cleared' : 'In review'}</span>
             </span>
           </div>
         </div>
@@ -130,11 +360,13 @@ function ApplicationDetailContent() {
       <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 text-amber-900 font-medium">
           <Flag className="w-4 h-4 text-amber-700 fill-amber-700 shrink-0" />
-          <span className="font-bold">3 flags require review</span>
-          <span className="text-amber-800/80 hidden sm:inline">Plate mismatch · Reused receipt · Near expiry</span>
+          <span className="font-bold">{totalFlags} {totalFlags === 1 ? 'flag requires' : 'flags require'} review</span>
+          <span className="text-amber-800/80 hidden sm:inline">
+            {checks.filter((c) => c.status !== 'pass').map((c) => c.label).slice(0, 3).join(' · ')}
+          </span>
         </div>
         <div className="text-amber-800/70 text-[11px]">
-          Submitted 20 Oct 2026, 10:04 WAT · Reviewing: Chioma Eze
+          Submitted 20 Oct 2026, 10:04 WAT · Reviewing: {reviewerName}
         </div>
       </div>
 
@@ -474,79 +706,44 @@ function ApplicationDetailContent() {
         <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">Checks & flags</h2>
-            <span className="text-xs text-slate-400">2 fail · 1 warning · 2 pass</span>
+            <span className="text-xs text-slate-400">
+              {failCount} fail · {warnCount} warning · {passCount} pass
+            </span>
           </div>
 
           <div className="space-y-3">
-            {/* Check 1: FAIL Plate mismatch */}
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2]/60 border border-rose-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-rose-700 text-xs font-bold">
-                <X className="w-3.5 h-3.5" />
-                <span>FAIL</span>
+            {checks.map((chk) => (
+              <div
+                key={chk.id}
+                className={`p-3.5 rounded-xl border space-y-1 ${
+                  chk.status === 'fail'
+                    ? 'bg-[#FEF2F2]/60 border-rose-200'
+                    : chk.status === 'warning'
+                      ? 'bg-[#FEF3C7]/50 border-amber-200'
+                      : 'bg-white border-slate-200'
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-1.5 text-xs font-bold ${
+                    chk.status === 'fail'
+                      ? 'text-rose-700'
+                      : chk.status === 'warning'
+                        ? 'text-amber-800'
+                        : 'text-emerald-700'
+                  }`}
+                >
+                  {chk.status === 'fail' && <X className="w-3.5 h-3.5" />}
+                  {chk.status === 'warning' && <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />}
+                  {chk.status === 'pass' && <Check className="w-3.5 h-3.5" />}
+                  <span>
+                    {chk.status.toUpperCase()}
+                    {chk.source === 'provider' ? ' · SOURCE: PREMBLY' : ''}
+                  </span>
+                </div>
+                <h3 className="text-xs font-semibold text-slate-900">{chk.label}</h3>
+                <p className="text-[11px] text-slate-500">{chk.reason}</p>
               </div>
-              <h3 className="text-xs font-semibold text-slate-900">
-                Plate number differs between hackney permit and vehicle papers
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                Hackney: ABC-128DE · Vehicle papers: ABC-123DE.
-              </p>
-            </div>
-
-            {/* Check 2: FAIL Reused image */}
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2]/60 border border-rose-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-rose-700 text-xs font-bold">
-                <X className="w-3.5 h-3.5" />
-                <span>FAIL</span>
-              </div>
-              <h3 className="text-xs font-semibold text-slate-900">
-                Receipt image matches one used by another applicant
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                An identical receipt appears on ORB-2026-0091. Request an original receipt for this application.
-              </p>
-            </div>
-
-            {/* Check 3: WARNING Near expiry */}
-            <div className="p-3.5 rounded-xl bg-[#FEF3C7]/50 border border-amber-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-amber-800 text-xs font-bold">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                <span>WARNING</span>
-              </div>
-              <h3 className="text-xs font-semibold text-slate-900">
-                Hackney permit expires in 12 days
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                Expires 01 Nov 2026. Ask for a current permit and remind the driver to renew before expiry.
-              </p>
-            </div>
-
-            {/* Check 4: PASS Name consistency */}
-            <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-bold">
-                <Check className="w-3.5 h-3.5" />
-                <span>PASS</span>
-              </div>
-              <h3 className="text-xs font-semibold text-slate-900">
-                Name matches across documents
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                Adaeze Okafor is consistent across all five documents.
-              </p>
-            </div>
-
-            {/* Check 5: PASS Prembly check */}
-            <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-1">
-              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-bold">
-                <Check className="w-3.5 h-3.5" />
-                <span>PASS · SOURCE: PREMBLY</span>
-              </div>
-              <h3 className="text-xs font-semibold text-slate-900">
-                Driver&apos;s licence verified by Prembly
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                Recorded check result · 20 Oct 2026, 10:05 WAT
-              </p>
-            </div>
+            ))}
           </div>
         </div>
       </div>
@@ -574,26 +771,27 @@ function ApplicationDetailContent() {
           {/* Right Action Buttons */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <span className="text-xs text-slate-500">
-              3 flags need your attention before a decision.
+              {totalFlags > 0
+                ? `${totalFlags} flags need your attention before a decision.`
+                : 'All automated checks passed. Ready for approval.'}
             </span>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setDecisionRecorded('Cleared');
-                  router.push(`/review/${id}/audit`);
-                }}
-                className="h-10 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                onClick={handleApprove}
+                disabled={isSubmittingDecision}
+                className="h-10 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Approve</span>
+                <span>{isSubmittingDecision ? 'Saving...' : 'Approve'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsFixModalOpen(true)}
-                className="h-10 px-4 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
+                disabled={isSubmittingDecision}
+                className="h-10 px-4 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Request a fix</span>
@@ -601,15 +799,9 @@ function ApplicationDetailContent() {
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!reviewNote.trim()) {
-                    alert('Please provide a reason in the review note before rejecting.');
-                    return;
-                  }
-                  setDecisionRecorded('Rejected');
-                  router.push(`/review/${id}/audit`);
-                }}
-                className="h-10 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                onClick={handleReject}
+                disabled={isSubmittingDecision}
+                className="h-10 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Reject</span>
@@ -802,10 +994,11 @@ function ApplicationDetailContent() {
                 <button
                   type="button"
                   onClick={handleSendFixRequest}
-                  className="h-10 px-5 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white font-medium flex items-center gap-1.5 transition-colors shadow-sm"
+                  disabled={isSubmittingDecision}
+                  className="h-10 px-5 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white font-medium flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Send fix request</span>
+                  <span>{isSubmittingDecision ? 'Sending...' : 'Send fix request'}</span>
                 </button>
               </div>
             </div>

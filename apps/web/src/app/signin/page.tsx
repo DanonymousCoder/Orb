@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { OrbLogo } from '@/components/OrbLogo';
 import {
@@ -17,20 +17,32 @@ import {
   ArrowRight,
   ShieldAlert,
 } from 'lucide-react';
+import { setStaffSession, deriveNameFromEmail } from '@/lib/auth';
 
-export default function StaffSignInPage() {
+function StaffSignInContent() {
   const router = useRouter();
-  const [email, setEmail] = useState('chioma.eze@wheelers.ng');
+  const searchParams = useSearchParams();
+  const [email, setEmail] = useState('adebayo.ogundipe@wheelers.ng');
   const [password, setPassword] = useState('password123');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!email.trim() || !password.trim()) return;
     setLoading(true);
+    const name = deriveNameFromEmail(email);
+    const id = `staff:${email.split('@')[0] || 'reviewer'}`;
+    setStaffSession({
+      id,
+      name,
+      email: email.trim(),
+      role: 'Reviewer',
+    });
     setTimeout(() => {
-      router.push('/review');
-    }, 400);
+      const destination = searchParams?.get('redirect') || '/review';
+      router.push(destination);
+    }, 300);
   };
 
   return (
@@ -210,3 +222,12 @@ export default function StaffSignInPage() {
     </div>
   );
 }
+
+export default function StaffSignInPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+      <StaffSignInContent />
+    </Suspense>
+  );
+}
+

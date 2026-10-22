@@ -326,6 +326,12 @@ export const SAMPLE_APPLICATIONS: Application[] = [
     ],
     auditLog: [
       {
+        type: 'APPLICATION_SUBMITTED',
+        actor: 'applicant:usr-004',
+        timestamp: '2026-10-18T14:11:00.000Z',
+        detail: { status: 'submitted' },
+      },
+      {
         type: 'FRAUD_FLAG_RAISED',
         actor: 'system:orb_rules_engine',
         timestamp: '2026-10-18T14:12:00.000Z',
@@ -335,12 +341,17 @@ export const SAMPLE_APPLICATIONS: Application[] = [
         },
       },
       {
-        type: 'APPLICATION_REJECTED',
+        type: 'STAFF_DECISION_RECORDED',
         actor: 'staff:compliance_officer_1',
         timestamp: '2026-10-18T14:30:00.000Z',
-        detail: { note: 'Confirmed reused insurance receipt belonging to another vehicle' },
+        detail: {
+          decision: 'rejected',
+          note: 'Confirmed reused insurance receipt belonging to another vehicle',
+          reviewDurationMinutes: 19,
+        },
       },
     ],
+    reviewDurationMinutes: 19,
     decisionNote: 'Rejected due to confirmed forged / reused insurance policy receipt',
     reviewedBy: 'staff:compliance_officer_1',
     reviewedAt: '2026-10-18T14:30:00.000Z',

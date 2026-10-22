@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { OrbLogo } from './OrbLogo';
 import {
   Building2,
@@ -13,6 +13,7 @@ import {
   LogOut,
   User,
 } from 'lucide-react';
+import { getStaffSession, clearStaffSession, StaffUser } from '../lib/auth';
 
 interface StaffHeaderProps {
   currentWorkspace?: string;
@@ -22,8 +23,31 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
   currentWorkspace: _currentWorkspace = 'Wheelers Lagos',
 }) => {
   const pathname = usePathname();
+  const router = useRouter();
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [staff, setStaff] = useState<StaffUser | null>(null);
+
+  useEffect(() => {
+    setStaff(getStaffSession());
+  }, []);
+
+  const handleSignOut = () => {
+    clearStaffSession();
+    setUserMenuOpen(false);
+    router.push('/signin');
+  };
+
+  const displayName = staff?.name || 'Staff Reviewer';
+  const displayEmail = staff?.email || 'staff@wheelers.ng';
+  const displayRole = staff?.role || 'Reviewer';
+  const initials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || 'ST';
 
   const isAuditActive = pathname?.includes('/audit');
   const isApplicationsActive = !isAuditActive && (pathname === '/review' || pathname?.startsWith('/review/'));
@@ -130,11 +154,11 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
               className="flex items-center gap-2.5 p-1 rounded-lg hover:bg-slate-50 transition-colors text-left"
             >
               <div className="w-8 h-8 rounded-full bg-[#E2E8F0] text-slate-700 font-semibold text-xs flex items-center justify-center">
-                CE
+                {initials}
               </div>
               <div className="flex flex-col">
-                <span className="text-xs font-semibold text-slate-900 leading-tight">Chioma Eze</span>
-                <span className="text-[11px] text-slate-500 leading-tight">Reviewer</span>
+                <span className="text-xs font-semibold text-slate-900 leading-tight">{displayName}</span>
+                <span className="text-[11px] text-slate-500 leading-tight">{displayRole}</span>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
@@ -147,8 +171,8 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
                 />
                 <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1.5 z-20 text-sm">
                   <div className="px-3 py-1.5 border-b border-slate-100">
-                    <p className="text-xs font-semibold text-slate-900">Chioma Eze</p>
-                    <p className="text-[11px] text-slate-500">chioma.eze@wheelers.ng</p>
+                    <p className="text-xs font-semibold text-slate-900">{displayName}</p>
+                    <p className="text-[11px] text-slate-500">{displayEmail}</p>
                   </div>
                   <Link
                     href="/review"
@@ -158,14 +182,14 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({
                     <User className="w-4 h-4 text-slate-400" />
                     <span>My profile</span>
                   </Link>
-                  <Link
-                    href="/signin"
-                    className="flex items-center gap-2 px-3 py-2 text-rose-600 hover:bg-rose-50"
-                    onClick={() => setUserMenuOpen(false)}
+                  <button
+                    type="button"
+                    className="w-full text-left flex items-center gap-2 px-3 py-2 text-rose-600 hover:bg-rose-50"
+                    onClick={handleSignOut}
                   >
                     <LogOut className="w-4 h-4 text-rose-500" />
                     <span>Sign out</span>
-                  </Link>
+                  </button>
                 </div>
               </>
             )}

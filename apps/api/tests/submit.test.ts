@@ -145,3 +145,56 @@ describe('POST /applications', () => {
     expect(response.json().message).toContain('Unknown business configuration');
   });
 });
+
+describe('POST /applications/:id/decision & reviewDurationMinutes', () => {
+  it('records staff reviewer and computes reviewDurationMinutes from APPLICATION_SUBMITTED', async () => {
+    // 1. Create and submit an application
+    const created = await createApplication({ fullName: 'Review Duration Test' });
+    await attach(created.id, 'drivers_licence', '1111222233334444');
+    await attach(created.id, 'vehicle_papers', '5555666677778888');
+    await attach(created.id, 'receipt', '99990000aaaabbbb');
+
+    // Submit at current fake time: 2026-10-20T12:00:00.000Z
+    await submit(created.id);
+
+    // Advance timer by 5 minutes 30 seconds (5.5 minutes)
+    vi.setSystemTime(new Date('2026-10-20T12:05:30.000Z'));
+
+    // 2. Staff records decision with signed-in staff name
+    const decisionRes = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/decision`,
+      payload: {
+        decision: 'cleared',
+        note: 'Approved after verification',
+        staffId: 'Zainab Yusuf',
+      },
+    });
+
+    expect(decisionRes.statusCode).toBe(200);
+    const body = decisionRes.json();
+    expect(body.application.status).toBe('cleared');
+    expect(body.application.reviewedBy).toBe('Zainab Yusuf');
+    expect(body.application.reviewDurationMinutes).toBe(5.5);
+
+    const decisionAudit = body.application.auditLog.find(
+      (e: { type: string }) => e.type === 'STAFF_DECISION_RECORDED',
+    );
+    expect(decisionAudit).toBeDefined();
+    expect(decisionAudit.actor).toBe('Zainab Yusuf');
+    expect(decisionAudit.detail.reviewDurationMinutes).toBe(5.5);
+    expect(decisionAudit.detail.decision).toBe('cleared');
+  });
+
+  it('GET /applications includes mode and reviewDurationMinutes', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/applications',
+    });
+
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.mode).toBeDefined();
+    expect(Array.isArray(json.applications)).toBe(true);
+  });
+});

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Inbox,
@@ -19,7 +19,10 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
+  RefreshCw,
 } from 'lucide-react';
+import { orbApiClient } from '@/lib/api-client';
+import type { Application } from '@orb/shared';
 
 interface QueueItem {
   id: string;
@@ -34,110 +37,146 @@ interface QueueItem {
   status: 'In review' | 'Needs review' | 'Needs fix' | 'Cleared' | 'Rejected';
 }
 
-const QUEUE_DATA: QueueItem[] = [
-  {
-    id: 'ORB-2026-0148',
-    name: 'Adaeze Okafor',
-    initials: 'AO',
-    businessName: 'Okafor Mobility',
-    plate: 'ABC-123DE',
-    risk: 'High',
-    flagsCount: 3,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '10:04 WAT',
-    status: 'In review',
-  },
-  {
-    id: 'ORB-2026-0147',
-    name: 'Musa Bello',
-    initials: 'MB',
-    businessName: 'Bello Transport',
-    plate: 'KJA-482FG',
-    risk: 'Medium',
-    flagsCount: 1,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:58 WAT',
-    status: 'Needs review',
-  },
-  {
-    id: 'ORB-2026-0146',
-    name: 'Tolulope Adebayo',
-    initials: 'TA',
-    businessName: 'Tolu Logistics',
-    plate: 'LND-721HJ',
-    risk: 'Medium',
-    flagsCount: 2,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:46 WAT',
-    status: 'Needs fix',
-  },
-  {
-    id: 'ORB-2026-0145',
-    name: 'Chinedu Nwosu',
-    initials: 'CN',
-    businessName: 'Nwosu Transit',
-    plate: 'EKY-305KL',
-    risk: 'Low',
-    flagsCount: 0,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:41 WAT',
-    status: 'Cleared',
-  },
-  {
-    id: 'ORB-2026-0144',
-    name: 'Zainab Yusuf',
-    initials: 'ZY',
-    businessName: 'Yusuf Fleet',
-    plate: 'APP-649MN',
-    risk: 'High',
-    flagsCount: 4,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:32 WAT',
-    status: 'Rejected',
-  },
-  {
-    id: 'ORB-2026-0143',
-    name: 'Emeka Obi',
-    initials: 'EO',
-    businessName: 'Obi Express',
-    plate: 'AAA-218PQ',
-    risk: 'Low',
-    flagsCount: 0,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:26 WAT',
-    status: 'Cleared',
-  },
-  {
-    id: 'ORB-2026-0142',
-    name: 'Funmilayo Balogun',
-    initials: 'FB',
-    businessName: 'Balogun Rides',
-    plate: 'GHJ-111AA',
-    risk: 'Medium',
-    flagsCount: 1,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:18 WAT',
-    status: 'Needs review',
-  },
-  {
-    id: 'ORB-2026-0141',
-    name: 'Ibrahim Sani',
-    initials: 'IS',
-    businessName: 'Sani Mobility',
-    plate: 'GHJ-222BB',
-    risk: 'High',
-    flagsCount: 2,
-    submittedDate: '20 Oct 2026',
-    submittedTime: '09:09 WAT',
-    status: 'In review',
-  },
-];
+function computeAverageReviewTime(apps: Application[]): string {
+  const durationsMinutes: number[] = [];
+
+  for (const app of apps) {
+    if (typeof app.reviewDurationMinutes === 'number' && !isNaN(app.reviewDurationMinutes)) {
+      durationsMinutes.push(app.reviewDurationMinutes);
+      continue;
+    }
+
+    if (Array.isArray(app.auditLog)) {
+      const submitEvent = app.auditLog.find((e) => e.type === 'APPLICATION_SUBMITTED');
+      const decisionEvent = [...app.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED');
+      if (submitEvent && decisionEvent) {
+        const start = new Date(submitEvent.timestamp).getTime();
+        const end = new Date(decisionEvent.timestamp).getTime();
+        if (!isNaN(start) && !isNaN(end) && end >= start) {
+          durationsMinutes.push((end - start) / (1000 * 60));
+        }
+      }
+    }
+  }
+
+  if (durationsMinutes.length === 0) {
+    return '—';
+  }
+
+  const avgMinutes = durationsMinutes.reduce((sum, d) => sum + d, 0) / durationsMinutes.length;
+  const totalSecs = Math.round(avgMinutes * 60);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+
+  if (mins === 0) {
+    return `${secs}s`;
+  }
+  return `${mins}m ${secs}s`;
+}
+
+function mapAppToQueueItem(app: Application): QueueItem {
+  const parts = (app.applicant.fullName || 'Applicant').trim().split(/\s+/);
+  const initials =
+    parts.length >= 2
+      ? (parts[0][0] + parts[1][0]).toUpperCase()
+      : (parts[0]?.[0] || 'A').toUpperCase();
+
+  const businessNames: Record<string, string> = {
+    wheelers: 'Wheelers Lagos',
+    bux: 'Bux Deliveries',
+  };
+  const businessName = businessNames[app.businessId] || app.businessId || 'Fleet Partner';
+
+  const riskMap: Record<string, 'High' | 'Medium' | 'Low'> = {
+    high: 'High',
+    medium: 'Medium',
+    low: 'Low',
+  };
+  const risk = riskMap[app.riskLevel] || 'Medium';
+
+  const flagsCount = app.checkResults?.filter((c) => c.status !== 'pass').length || 0;
+
+  const created = new Date(app.createdAt || Date.now());
+  const submittedDate = created.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const submittedTime = `${created.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })} WAT`;
+
+  const statusMap: Record<string, QueueItem['status']> = {
+    in_review: 'In review',
+    needs_fix: 'Needs fix',
+    cleared: 'Cleared',
+    rejected: 'Rejected',
+    submitted: 'Needs review',
+    draft: 'Needs review',
+  };
+  const status = statusMap[app.status] || 'In review';
+
+  return {
+    id: app.id,
+    name: app.applicant.fullName,
+    initials,
+    businessName,
+    plate: app.applicant.vehiclePlateNumber || 'N/A',
+    risk,
+    flagsCount,
+    submittedDate,
+    submittedTime,
+    status,
+  };
+}
 
 export default function ApplicationReviewQueuePage() {
+  const [items, setItems] = useState<QueueItem[]>([]);
+  const [rawApplications, setRawApplications] = useState<Application[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isStubMode, setIsStubMode] = useState(false);
   const [activeTab, setActiveTab] = useState<'All' | 'Needs review' | 'Needs fix' | 'Cleared'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredItems = QUEUE_DATA.filter((item) => {
+  const loadLiveApplications = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await orbApiClient.listApplications();
+      if (res && Array.isArray(res.applications)) {
+        setRawApplications(res.applications);
+        setItems(res.applications.map(mapAppToQueueItem));
+        setIsStubMode(res.mode === 'stub');
+      } else {
+        throw new Error('Invalid response structure received from API');
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to connect to review service';
+      setError(message);
+      setItems([]);
+      setRawApplications([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveApplications();
+  }, [loadLiveApplications]);
+
+  // Compute live metrics
+  const waitingCount = items.filter(
+    (item) => item.status === 'In review' || item.status === 'Needs review',
+  ).length;
+  const clearedCount = items.filter((item) => item.status === 'Cleared').length;
+  const clearedPct = items.length > 0 ? Math.round((clearedCount / items.length) * 100) : 0;
+  const flaggedCount = items.filter((item) => item.flagsCount > 0 || item.risk === 'High').length;
+  const needsFixCount = items.filter((item) => item.status === 'Needs fix').length;
+  const avgReviewTime = computeAverageReviewTime(rawApplications);
+
+  const filteredItems = items.filter((item) => {
     // Tab filter
     if (activeTab === 'Needs review') {
       if (item.status !== 'Needs review' && item.status !== 'In review') return false;
@@ -163,6 +202,37 @@ export default function ApplicationReviewQueuePage() {
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-8 space-y-6">
+      {/* Demo data banner */}
+      {isStubMode && (
+        <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm font-medium">
+          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-200 text-amber-900 tracking-wide uppercase">
+            Demo data
+          </span>
+          <span>The API is operating in stub mode. Displaying demo records.</span>
+        </div>
+      )}
+
+      {/* Error state alert */}
+      {error && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div>
+              <h3 className="text-sm font-semibold text-rose-900">Unable to load applications</h3>
+              <p className="text-xs text-rose-700 mt-0.5">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={loadLiveApplications}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
       {/* Page Title & Timezone Indicator */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -188,7 +258,7 @@ export default function ApplicationReviewQueuePage() {
             <span className="text-xs font-medium">Waiting for review</span>
             <Inbox className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">24</div>
+          <div className="text-3xl font-bold text-slate-900 tracking-tight">{waitingCount}</div>
           <div className="text-xs text-slate-400">Ready for a human decision</div>
         </div>
 
@@ -198,7 +268,7 @@ export default function ApplicationReviewQueuePage() {
             <span className="text-xs font-medium">Cleared automatically %</span>
             <ShieldCheck className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">82%</div>
+          <div className="text-3xl font-bold text-slate-900 tracking-tight">{clearedPct}%</div>
           <div className="text-xs text-slate-400">Of applications checked today</div>
         </div>
 
@@ -208,7 +278,7 @@ export default function ApplicationReviewQueuePage() {
             <span className="text-xs font-medium">Average review time</span>
             <Timer className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">2m 18s</div>
+          <div className="text-3xl font-bold text-slate-900 tracking-tight">{avgReviewTime}</div>
           <div className="text-xs text-slate-400">Across completed reviews today</div>
         </div>
 
@@ -218,7 +288,7 @@ export default function ApplicationReviewQueuePage() {
             <span className="text-xs font-medium">Flagged today</span>
             <Flag className="w-4 h-4 text-[#075E57]" />
           </div>
-          <div className="text-3xl font-bold text-slate-900 tracking-tight">27</div>
+          <div className="text-3xl font-bold text-slate-900 tracking-tight">{flaggedCount}</div>
           <div className="text-xs text-slate-400">Applications with one or more flags</div>
         </div>
       </div>
@@ -238,44 +308,47 @@ export default function ApplicationReviewQueuePage() {
               }`}
             >
               <span>Needs review</span>
-              <span className="text-[11px] font-semibold">24</span>
+              <span className="text-[11px] font-semibold">{waitingCount}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('Needs fix')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
                 activeTab === 'Needs fix'
                   ? 'bg-[#EDF6F4] text-[#075E57]'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
-              Needs fix
+              <span>Needs fix</span>
+              {needsFixCount > 0 && <span className="text-[11px] font-semibold">{needsFixCount}</span>}
             </button>
 
             <button
               onClick={() => setActiveTab('Cleared')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
                 activeTab === 'Cleared'
                   ? 'bg-[#EDF6F4] text-[#075E57]'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
-              Cleared
+              <span>Cleared</span>
+              {clearedCount > 0 && <span className="text-[11px] font-semibold">{clearedCount}</span>}
             </button>
 
             <button
               onClick={() => setActiveTab('All')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
                 activeTab === 'All'
                   ? 'bg-[#EDF6F4] text-[#075E57]'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
               }`}
             >
-              All
+              <span>All</span>
+              <span className="text-[11px] font-semibold text-slate-400">{items.length}</span>
             </button>
           </div>
 
-          {/* Search & Filters */}
+          {/* Search, Sync & Filters */}
           <div className="flex items-center gap-3">
             <div className="relative w-full sm:w-80">
               <input
@@ -287,6 +360,17 @@ export default function ApplicationReviewQueuePage() {
               />
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             </div>
+
+            <button
+              type="button"
+              onClick={loadLiveApplications}
+              disabled={isLoading}
+              title={!error ? 'Refresh queue' : 'Retry connecting to API'}
+              className="h-9 px-3 rounded-lg border border-slate-200 hover:border-slate-300 bg-white text-xs font-medium text-slate-700 flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
 
             <button
               type="button"
@@ -313,137 +397,168 @@ export default function ApplicationReviewQueuePage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
-              {filteredItems.map((item) => (
-                <tr
-                  key={item.id}
-                  className="hover:bg-slate-50/70 transition-colors group"
-                >
-                  {/* Applicant */}
-                  <td className="py-4 px-6">
-                    <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-semibold text-xs flex items-center justify-center shrink-0">
-                        {item.initials}
-                      </div>
-                      <div>
-                        <Link
-                          href={`/review/${item.id}`}
-                          className="font-semibold text-slate-900 hover:text-[#075E57] text-sm block"
-                        >
-                          {item.name}
-                        </Link>
-                        <span className="text-[11px] text-slate-400 font-mono">
-                          {item.id}
-                        </span>
-                      </div>
-                    </div>
-                  </td>
-
-                  {/* Business */}
-                  <td className="py-4 px-6">
-                    <div>
-                      <div className="font-medium text-slate-800 text-xs">{item.businessName}</div>
-                      <div className="text-[11px] text-slate-400 font-mono">{item.plate}</div>
-                    </div>
-                  </td>
-
-                  {/* Risk Badge */}
-                  <td className="py-4 px-6">
-                    {item.risk === 'High' && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
-                        <ShieldAlert className="w-3 h-3 text-rose-600" />
-                        <span>High</span>
-                      </span>
-                    )}
-                    {item.risk === 'Medium' && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                        <AlertTriangle className="w-3 h-3 text-amber-600" />
-                        <span>Medium</span>
-                      </span>
-                    )}
-                    {item.risk === 'Low' && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                        <span>Low</span>
-                      </span>
-                    )}
-                  </td>
-
-                  {/* Flags Count */}
-                  <td className="py-4 px-6">
-                    {item.flagsCount > 0 ? (
-                      <div className="flex items-center gap-1.5 font-medium text-slate-800">
-                        <Flag className="w-3.5 h-3.5 text-amber-700 fill-amber-700" />
-                        <span>{item.flagsCount}</span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5 font-medium text-slate-500">
-                        <Check className="w-3.5 h-3.5 text-slate-400" />
-                        <span>0</span>
-                      </div>
-                    )}
-                  </td>
-
-                  {/* Submitted */}
-                  <td className="py-4 px-6">
-                    <div>
-                      <div className="text-slate-800 font-medium text-xs">{item.submittedDate}</div>
-                      <div className="text-[11px] text-slate-400">{item.submittedTime}</div>
-                    </div>
-                  </td>
-
-                  {/* Status */}
-                  <td className="py-4 px-6">
-                    {item.status === 'In review' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                        <Clock className="w-3 h-3" />
-                        <span>In review</span>
-                      </span>
-                    )}
-                    {item.status === 'Needs review' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>Needs review</span>
-                      </span>
-                    )}
-                    {item.status === 'Needs fix' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>Needs fix</span>
-                      </span>
-                    )}
-                    {item.status === 'Cleared' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Cleared</span>
-                      </span>
-                    )}
-                    {item.status === 'Rejected' && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
-                        <XCircle className="w-3 h-3" />
-                        <span>Rejected</span>
-                      </span>
-                    )}
-                  </td>
-
-                  {/* Row Navigation Link */}
-                  <td className="py-4 px-6 text-right">
-                    <Link
-                      href={`/review/${item.id}`}
-                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-[#075E57] hover:bg-teal-50 transition-colors"
-                      title={`Open application ${item.id}`}
-                    >
-                      <ArrowUpRight className="w-4 h-4" />
-                    </Link>
+              {isLoading ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                    <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-[#075E57]" />
+                    <span>Loading applications...</span>
                   </td>
                 </tr>
-              ))}
+              ) : error ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                    <AlertTriangle className="w-6 h-6 text-rose-500 mx-auto mb-2" />
+                    <p className="font-semibold text-slate-800">Unable to load applications</p>
+                    <p className="text-xs text-slate-400 mt-1 mb-4">{error}</p>
+                    <button
+                      type="button"
+                      onClick={loadLiveApplications}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#075E57] text-white text-xs font-semibold hover:bg-[#064e48] transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Retry</span>
+                    </button>
+                  </td>
+                </tr>
+              ) : filteredItems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                    No applications found.
+                  </td>
+                </tr>
+              ) : (
+                filteredItems.map((item) => (
+                  <tr
+                    key={item.id}
+                    className="hover:bg-slate-50/70 transition-colors group"
+                  >
+                    {/* Applicant */}
+                    <td className="py-4 px-6">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 font-semibold text-xs flex items-center justify-center shrink-0">
+                          {item.initials}
+                        </div>
+                        <div>
+                          <Link
+                            href={`/review/${item.id}`}
+                            className="font-semibold text-slate-900 hover:text-[#075E57] text-sm block"
+                          >
+                            {item.name}
+                          </Link>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {item.id}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* Business */}
+                    <td className="py-4 px-6">
+                      <div>
+                        <div className="font-medium text-slate-800 text-xs">{item.businessName}</div>
+                        <div className="text-[11px] text-slate-400 font-mono">{item.plate}</div>
+                      </div>
+                    </td>
+
+                    {/* Risk Badge */}
+                    <td className="py-4 px-6">
+                      {item.risk === 'High' && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                          <ShieldAlert className="w-3 h-3 text-rose-600" />
+                          <span>High</span>
+                        </span>
+                      )}
+                      {item.risk === 'Medium' && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                          <AlertTriangle className="w-3 h-3 text-amber-600" />
+                          <span>Medium</span>
+                        </span>
+                      )}
+                      {item.risk === 'Low' && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                          <span>Low</span>
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Flags Count */}
+                    <td className="py-4 px-6">
+                      {item.flagsCount > 0 ? (
+                        <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                          <Flag className="w-3.5 h-3.5 text-amber-700 fill-amber-700" />
+                          <span>{item.flagsCount}</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 font-medium text-slate-500">
+                          <Check className="w-3.5 h-3.5 text-slate-400" />
+                          <span>0</span>
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Submitted */}
+                    <td className="py-4 px-6">
+                      <div>
+                        <div className="text-slate-800 font-medium text-xs">{item.submittedDate}</div>
+                        <div className="text-[11px] text-slate-400">{item.submittedTime}</div>
+                      </div>
+                    </td>
+
+                    {/* Status */}
+                    <td className="py-4 px-6">
+                      {item.status === 'In review' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                          <Clock className="w-3 h-3" />
+                          <span>In review</span>
+                        </span>
+                      )}
+                      {item.status === 'Needs review' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Needs review</span>
+                        </span>
+                      )}
+                      {item.status === 'Needs fix' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Needs fix</span>
+                        </span>
+                      )}
+                      {item.status === 'Cleared' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Cleared</span>
+                        </span>
+                      )}
+                      {item.status === 'Rejected' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
+                          <XCircle className="w-3 h-3" />
+                          <span>Rejected</span>
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Row Navigation Link */}
+                    <td className="py-4 px-6 text-right">
+                      <Link
+                        href={`/review/${item.id}`}
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-[#075E57] hover:bg-teal-50 transition-colors"
+                        title={`Open application ${item.id}`}
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
 
         {/* Table Pagination Footer */}
         <div className="p-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-100 text-xs text-slate-500">
-          <div>Showing 1–8 of 148 applications</div>
+          <div>Showing {filteredItems.length} application{filteredItems.length === 1 ? '' : 's'}</div>
 
           <div className="flex items-center gap-2">
             <button
