@@ -39,3 +39,17 @@ export function loadBusinessConfig(businessId: string): BusinessConfig {
 export function listBusinessConfigs(): BusinessConfig[] {
   return Array.from(validatedConfigs.values());
 }
+
+/**
+ * Returns the currently active business configuration.
+ * Defaults to wheelers if no env variable is specified.
+ */
+export function getActiveBusinessConfig(): BusinessConfig {
+  const g = globalThis as unknown as { process?: { env?: Record<string, string | undefined> } };
+  const activeId =
+    g?.process?.env?.NEXT_PUBLIC_BUSINESS_ID ||
+    g?.process?.env?.BUSINESS_ID ||
+    'wheelers';
+  return loadBusinessConfig(activeId);
+}
+

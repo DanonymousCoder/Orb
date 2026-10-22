@@ -14,6 +14,7 @@ export interface Applicant {
 export interface Application {
   id: string;
   token: string;
+  tokenExpiresAt?: string;
   businessId: 'wheelers' | 'bux' | string;
   applicant: Applicant;
   status: ApplicationStatus;
@@ -27,4 +28,6 @@ export interface Application {
   reviewedBy?: string;
   reviewedAt?: string;
   reviewDurationMinutes?: number;
+  reviewerMinutes?: number;
+  turnaroundMinutes?: number;
 }

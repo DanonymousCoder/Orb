@@ -65,6 +65,12 @@ Copy the example environment file:
 cp .env.example .env
 ```
 
+Key environment variables:
+- `API_ORIGIN`: **Required in production.** Next.js rewrites proxy browser requests from `/api/*` on the web origin to this destination API origin (e.g., `https://api.orb.ng` in production, or `http://localhost:3001` in local development). If `API_ORIGIN` is missing when building for production (`NODE_ENV=production`), the Next.js build will fail with a clear explanatory error.
+- `SESSION_SECRET`: Secret key for HMAC-SHA256 session signature verification.
+- `RATE_LIMIT_*`: Optional overrides for rate limiting (`RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_VALIDATE_MAX`, etc.).
+- `API_MODE`: `stub` for deterministic in-memory fixtures; `live` for Google Cloud Storage and Gemini Vision extraction.
+
 ### 3. Development Server
 
 Run both the Web application (`apps/web` on port 3000) and the Fastify API (`apps/api` on port 3001) concurrently:
@@ -86,6 +92,7 @@ pnpm run dev
 | :------------------- | :------------------------------------------------------------- |
 | `pnpm run build`     | Compiles all packages and applications                         |
 | `pnpm run test`      | Runs all Vitest test suites (pure rule tests and config tests) |
+| `pnpm run test:set`  | Runs batch verification test set (`scripts/run-test-set`)      |
 | `pnpm run typecheck` | Runs strict TypeScript typechecks across the entire repository |
 | `pnpm run lint`      | Lints all code using ESLint flat config                        |
 | `pnpm run format`    | Verifies formatting with Prettier                              |

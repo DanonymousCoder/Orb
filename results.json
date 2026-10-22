@@ -1,0 +1,60 @@
+{
+  "timestamp": "2026-10-22T15:59:05.627Z",
+  "apiMode": "in-process",
+  "total": 3,
+  "passed": 3,
+  "failed": 0,
+  "successRate": 100,
+  "durationMs": 21,
+  "results": [
+    {
+      "index": 1,
+      "file": "sample-docs/sample_licence_valid.jpg",
+      "documentType": "drivers_licence",
+      "applicantName": "Adaeze Okafor",
+      "expectedOutcome": "cleared",
+      "actualOutcome": "cleared",
+      "expectedFlags": [],
+      "actualFlags": [],
+      "timeTakenMs": 15,
+      "match": true
+    },
+    {
+      "index": 2,
+      "file": "sample-docs/sample_licence_mismatch.jpg",
+      "documentType": "drivers_licence",
+      "applicantName": "Musa Bello",
+      "expectedOutcome": "flagged",
+      "actualOutcome": "flagged",
+      "expectedFlags": [
+        "check-name-mismatch"
+      ],
+      "actualFlags": [
+        "check-name-mismatch:doc-mvjq7mhj-7drd0d",
+        "check-name-mismatch:doc-mvjq7mhj-i4mbad",
+        "check-reused-image-exact:doc-mvjq7mhj-i4mbad",
+        "check-reused-image-exact:doc-mvjq7mhj-s5lxio"
+      ],
+      "timeTakenMs": 4,
+      "match": true
+    },
+    {
+      "index": 3,
+      "file": "sample-docs/sample_receipt_duplicate.jpg",
+      "documentType": "receipt",
+      "applicantName": "Adaeze Okafor",
+      "expectedOutcome": "needs_fix",
+      "actualOutcome": "needs_fix",
+      "expectedFlags": [
+        "check-reused-image-exact"
+      ],
+      "actualFlags": [
+        "check-reused-image-similar:doc-mvjq7mhl-jp8g5o",
+        "check-reused-image-exact:doc-mvjq7mhl-fo7ffo",
+        "check-reused-image-exact:doc-mvjq7mhl-hcinwz"
+      ],
+      "timeTakenMs": 2,
+      "match": true
+    }
+  ]
+}

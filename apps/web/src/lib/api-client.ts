@@ -1,6 +1,18 @@
-import type { Application, ApplicationStatus, DocumentType, Document } from '@orb/shared';
+import type { Application, ApplicationStatus, DocumentType, Document, StaffUser } from '@orb/shared';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+function resolveUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (typeof window !== 'undefined') {
+    // In browser, call relative /api/* on web origin (proxied by Next.js rewrites)
+    return `/api${cleanPath}`;
+  }
+  const apiOrigin =
+    process.env.INTERNAL_API_URL ||
+    process.env.API_ORIGIN ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    'http://localhost:3001';
+  return `${apiOrigin.replace(/\/+$/, '')}${cleanPath}`;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -13,13 +25,28 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+  const url = resolveUrl(path);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+
+  // Forward bearer token fallback from localStorage if present
+  if (typeof window !== 'undefined') {
+    try {
+      const token = localStorage.getItem('orb_staff_token');
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const response = await fetch(url, {
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
+    credentials: 'include',
+    headers,
   });
 
   if (!response.ok) {
@@ -135,5 +162,77 @@ export const orbApiClient = {
         body: JSON.stringify({ decision, note, staffId }),
       },
     );
+  },
+
+  /**
+   * Record that a staff reviewer opened an application detail page.
+   */
+  async recordReviewOpened(
+    applicationId: string,
+  ): Promise<{ message: string; application: Application }> {
+    return request<{ message: string; application: Application }>(
+      `/applications/${encodeURIComponent(applicationId)}/review-opened`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /**
+   * Validate an applicant token for /apply/[token].
+   * Rejects unknown (404), expired (410), or already-submitted (409) tokens with clear errors.
+   */
+  async validateToken(token: string): Promise<{
+    valid: boolean;
+    applicationId: string;
+    businessId: string;
+    status: string;
+    applicant?: { fullName: string; phoneNumber?: string };
+    message?: string;
+  }> {
+    return request(`/apply/validate/${encodeURIComponent(token)}`);
+  },
+
+  /**
+   * Staff login with email and password verified server-side against env variables.
+   */
+  async login(
+    email: string,
+    password: string,
+  ): Promise<{ success: boolean; user: StaffUser; token: string }> {
+    const res = await request<{ success: boolean; user: StaffUser; token: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    if (res?.user && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('orb_staff_user', JSON.stringify(res.user));
+        if (res.token) {
+          localStorage.setItem('orb_staff_token', res.token);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return res;
+  },
+
+  /**
+   * Staff logout.
+   */
+  async logout(): Promise<void> {
+    try {
+      await request('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    } finally {
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem('orb_staff_user');
+          localStorage.removeItem('orb_staff_token');
+        } catch {
+          // ignore
+        }
+      }
+    }
   },
 };

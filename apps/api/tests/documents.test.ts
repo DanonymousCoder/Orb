@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { decodeDocumentPayload, DocumentContentError } from '../src/documents/content.js';
 import { getObjectStorage } from '../src/providers/storage.js';
+import { signSession } from '../src/auth/session.js';
 
 describe('decodeDocumentPayload', () => {
   it('decodes a data URL', () => {
@@ -23,10 +24,20 @@ describe('POST /applications/:id/documents', () => {
   const app = buildApp();
   afterAll(() => app.close());
 
+  const staffToken = signSession({
+    id: 'staff:adebayo',
+    name: 'Adebayo Ogundipe',
+    email: 'adebayo.ogundipe@wheelers.ng',
+    role: 'Reviewer',
+  });
+
   async function createDraft() {
     const response = await app.inject({
       method: 'POST',
       url: '/applications',
+      headers: {
+        authorization: `Bearer ${staffToken}`,
+      },
       payload: {
         businessId: 'bux',
         fullName: 'Adaeze Okafor',
@@ -34,15 +45,31 @@ describe('POST /applications/:id/documents', () => {
       },
     });
     expect(response.statusCode).toBe(201);
-    return response.json() as { id: string };
+    return response.json() as { id: string; token: string };
   }
+
+  it('rejects document upload when called with application ID instead of token', async () => {
+    const created = await createDraft();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/documents`,
+      payload: {
+        type: 'drivers_licence',
+        fileName: 'licence.jpg',
+        mimeType: 'image/jpeg',
+        contentBase64: Buffer.from('test').toString('base64'),
+      },
+    });
+
+    expect(response.statusCode).toBe(401);
+  });
 
   it('stores the uploaded bytes and still extracts fields', async () => {
     const created = await createDraft();
     const bytes = Buffer.from('fake-jpeg');
     const response = await app.inject({
       method: 'POST',
-      url: `/applications/${created.id}/documents`,
+      url: `/applications/${created.token}/documents`,
       payload: {
         type: 'drivers_licence',
         fileName: '../Adaeze licence.jpg',
@@ -67,7 +94,7 @@ describe('POST /applications/:id/documents', () => {
     const created = await createDraft();
     const response = await app.inject({
       method: 'POST',
-      url: `/applications/${created.id}/documents`,
+      url: `/applications/${created.token}/documents`,
       payload: {
         type: 'drivers_licence',
         fileName: 'licence.jpg',

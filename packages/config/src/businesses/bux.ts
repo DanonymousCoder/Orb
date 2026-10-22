@@ -3,6 +3,8 @@ import type { BusinessConfig } from '../schema.js';
 export const buxConfig: BusinessConfig = {
   id: 'bux',
   name: 'Bux Transit & Haulage',
+  displayName: 'Bux',
+  applicantLabel: 'owners',
   description:
     'Express transit driver onboarding with essential identification, plate check, and validity screening.',
   requiredDocuments: [

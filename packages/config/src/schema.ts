@@ -32,6 +32,8 @@ export const RuleSettingsSchema = z.object({
 export const BusinessConfigSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  displayName: z.string().min(1).optional(),
+  applicantLabel: z.string().min(1).default('drivers'),
   description: z.string(),
   requiredDocuments: z.array(RequiredDocumentRuleSchema).min(1),
   rules: RuleSettingsSchema,
