@@ -8,7 +8,7 @@ import { ScreenDocumentChecklist } from './ScreenDocumentChecklist';
 import { ScreenCaptureUpload } from './ScreenCaptureUpload';
 import { ScreenPreviewCheck } from './ScreenPreviewCheck';
 import { ScreenReviewSubmit, type ReviewSubmitDocument } from './ScreenReviewSubmit';
-import { ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock } from 'lucide-react';
 import { loadBusinessConfig } from '@orb/config';
 import type { DocumentType } from '@orb/shared';
 
@@ -165,27 +165,29 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
           <div className="flex flex-col flex-1 justify-center items-center px-6 py-12 text-center space-y-4">
             <div
               className={`w-16 h-16 rounded-full flex items-center justify-center ${
-                submissionResult?.status === 'precheck_passed' || submissionResult?.status === 'cleared'
+                submissionResult?.status === 'cleared'
                   ? 'bg-[#ECFDF5] text-[#065F46]'
                   : 'bg-blue-50 text-blue-700'
               }`}
             >
-              <CheckCircle2 className="w-9 h-9" />
+              {submissionResult?.status === 'cleared' ? (
+                <CheckCircle2 className="w-9 h-9" />
+              ) : (
+                <Clock className="w-9 h-9" />
+              )}
             </div>
 
             <h2 className="text-2xl font-bold text-slate-900">
-              {submissionResult?.status === 'precheck_passed'
-                ? 'Pre-check Passed!'
-                : submissionResult?.status === 'cleared'
-                  ? 'Application Cleared!'
-                  : 'Application Submitted!'}
+              {submissionResult?.status === 'cleared'
+                ? 'Application Cleared!'
+                : 'Under review'}
             </h2>
 
             <p className="text-sm text-slate-600 max-w-xs leading-relaxed">
-              {submissionResult?.status === 'precheck_passed'
-                ? `All pre-checks passed cleanly. Your application is queued for final staff approval.`
-                : submissionResult?.status === 'cleared'
-                  ? `All checks passed. You are verified and ready to drive for ${config.displayName}.`
+              {submissionResult?.status === 'cleared'
+                ? `All checks passed and approved. You are ready to drive for ${config.displayName}.`
+                : submissionResult?.status === 'precheck_passed'
+                  ? `Your pre-checks have passed and your documents are under review by ${config.displayName} staff.`
                   : `Your documents have been encrypted and sent to ${config.displayName} for staff review.`}
             </p>
 

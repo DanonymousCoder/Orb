@@ -196,7 +196,7 @@ export const orbApiClient = {
   },
 
   /**
-   * Staff login with email and password verified server-side against env variables.
+   * Staff login with email and password checked server-side against env variables.
    */
   async login(
     email: string,

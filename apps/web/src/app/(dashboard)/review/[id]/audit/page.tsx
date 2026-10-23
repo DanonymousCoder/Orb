@@ -93,12 +93,11 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         iconBg: 'bg-amber-50 text-amber-700 border border-amber-200',
       };
     case 'APPLICATION_PRECHECK_PASSED':
-    case 'APPLICATION_CLEARED_AUTOMATICALLY':
       return {
         time,
         tz,
         title: 'Pre-check passed',
-        description: 'All automated verification checks passed cleanly. Ready for staff approval.',
+        description: 'All automated pre-checks passed cleanly. Ready for staff approval.',
         actor: 'Orb · Rules engine',
         icon: CheckCircle2,
         iconBg: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
