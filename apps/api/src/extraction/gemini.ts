@@ -5,7 +5,7 @@ import {
 } from '@google/genai';
 import type { DocumentType, ExtractedField } from '@orb/shared';
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash';
 
 const FIELD_HINTS: Record<DocumentType, string[]> = {
   drivers_licence: ['full_name', 'licence_number', 'date_of_birth', 'expiry_date', 'class'],
@@ -17,6 +17,125 @@ const FIELD_HINTS: Record<DocumentType, string[]> = {
   selfie: ['face_detected', 'liveness_score'],
   national_id: ['full_name', 'nin', 'date_of_birth'],
 };
+
+const DOCUMENT_SPECIFIC_INSTRUCTIONS: Partial<Record<DocumentType, string>> = {
+  hackney_permit: [
+    'For a Nigerian Hackney Carriage Permit / Commercial Vehicle Permit (e.g. Lagos State MOT):',
+    '- Extract the vehicle registration number / plate number as "plate_number" (printed near "Reg. Number", "Registration Number", or standard Nigerian plate format like "FST568XB" or "SMK875QL").',
+    '- Extract the expiration date as "expiry_date" formatted strictly as YYYY-MM-DD (e.g. "Expiry Date: 17/12/2025" -> "2025-12-17", or month banner "DEC 2025" -> "2025-12-31").',
+    '- Extract the permit PIN, File Number, or barcode number as "permit_number" (e.g. "PIN: 851532024121758969" or "File Number: 11965314").',
+    '- Extract the vehicle owner or organization name as "issued_to" (e.g. from "Owner\'s Name").',
+  ].join(' '),
+  vio_certificate: [
+    'For a Nigerian Vehicle Inspection Office (VIO) Roadworthiness / Inspection Certificate:',
+    '- Extract the vehicle registration number / plate number as "plate_number".',
+    '- Extract the certificate expiration date as "expiry_date" formatted strictly as YYYY-MM-DD.',
+    '- Extract the inspection or certificate number as "permit_number".',
+    '- Extract the vehicle owner or applicant name as "issued_to".',
+  ].join(' '),
+};
+
+const GLOBAL_FIELD_ALIASES: Record<string, string> = {
+  registration_number: 'plate_number',
+  reg_number: 'plate_number',
+  reg_no: 'plate_number',
+  vehicle_reg: 'plate_number',
+  vehicle_registration_number: 'plate_number',
+  vehicle_plate: 'plate_number',
+  plate_no: 'plate_number',
+  plate: 'plate_number',
+  licence_plate: 'plate_number',
+  license_plate: 'plate_number',
+  expiration_date: 'expiry_date',
+  expiry: 'expiry_date',
+  expires: 'expiry_date',
+  expire_date: 'expiry_date',
+  valid_until: 'expiry_date',
+  valid_to: 'expiry_date',
+  expiration: 'expiry_date',
+};
+
+const MONTH_NAMES: Record<string, string> = {
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  apr: '04',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  aug: '08',
+  sep: '09',
+  oct: '10',
+  nov: '11',
+  dec: '12',
+  january: '01',
+  february: '02',
+  march: '03',
+  april: '04',
+  june: '06',
+  july: '07',
+  august: '08',
+  september: '09',
+  october: '10',
+  november: '11',
+  december: '12',
+};
+
+export function normalizeFieldName(rawName: string, documentType?: DocumentType): string {
+  const lower = rawName.trim().toLowerCase();
+  if (GLOBAL_FIELD_ALIASES[lower]) {
+    return GLOBAL_FIELD_ALIASES[lower];
+  }
+  if (documentType === 'hackney_permit' || documentType === 'vio_certificate') {
+    if (['pin', 'file_number', 'file_no', 'permit_no', 'certificate_number', 'certificate_no', 'roadworthiness_number'].includes(lower)) {
+      return 'permit_number';
+    }
+    if (['owner_name', 'owners_name', 'owner', 'holder_name'].includes(lower)) {
+      return 'issued_to';
+    }
+  }
+  if (documentType === 'vehicle_papers' || documentType === 'proof_of_ownership') {
+    if (['owner_name', 'owners_name', 'owner', 'holder_name', 'issued_to'].includes(lower)) {
+      return 'registered_owner';
+    }
+  }
+  return lower;
+}
+
+export function normalizeDateValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  const dmyMatch = trimmed.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (dmyMatch && dmyMatch[1] && dmyMatch[2] && dmyMatch[3]) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+  // DD Mon YYYY or DD-Mon-YYYY (e.g. 17 Dec 2025)
+  const dMonYMatch = trimmed.match(/^(\d{1,2})[/-\s]+([a-zA-Z]{3,9})[/-\s]+(\d{4})$/);
+  if (dMonYMatch && dMonYMatch[1] && dMonYMatch[2] && dMonYMatch[3]) {
+    const [, d, monStr, y] = dMonYMatch;
+    const mon = MONTH_NAMES[monStr.toLowerCase()];
+    if (mon) {
+      return `${y}-${mon}-${d.padStart(2, '0')}`;
+    }
+  }
+  // Month YYYY (e.g. DEC 2025) -> defaults to last day of that month
+  const monYMatch = trimmed.match(/^([a-zA-Z]{3,9})[/-\s]+(\d{4})$/);
+  if (monYMatch && monYMatch[1] && monYMatch[2]) {
+    const [, monStr, y] = monYMatch;
+    const mon = MONTH_NAMES[monStr.toLowerCase()];
+    if (mon) {
+      const yearNum = parseInt(y, 10);
+      const monthNum = parseInt(mon, 10);
+      const lastDay = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+      return `${y}-${mon}-${String(lastDay).padStart(2, '0')}`;
+    }
+  }
+  return trimmed;
+}
 
 const RESPONSE_SCHEMA = {
   type: 'object',
@@ -92,6 +211,35 @@ export async function extractFields(
   return extractWithGemini(imageBuffer, documentType, options);
 }
 
+async function callWithRetry(
+  client: VisionModelClient,
+  request: GenerateContentParameters,
+  maxAttempts = 3,
+): Promise<GenerateContentResponse> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await client.models.generateContent(request);
+    } catch (err: unknown) {
+      lastError = err;
+      const status = typeof err === 'object' && err !== null && 'status' in err ? (err as { status: unknown }).status : undefined;
+      const message = err instanceof Error ? err.message : String(err);
+      const isTransient =
+        status === 503 ||
+        status === 429 ||
+        /high demand|temporar|resource exhausted|timeout|rate limit/i.test(message);
+
+      if (isTransient && attempt < maxAttempts) {
+        const delayMs = attempt * 1200;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 async function extractWithGemini(
   imageBuffer: Buffer,
   documentType: DocumentType,
@@ -109,21 +257,23 @@ async function extractWithGemini(
   const model = options.model ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
   const mimeType = options.mimeType || 'image/jpeg';
   const hints = FIELD_HINTS[documentType];
+  const specificGuidance = DOCUMENT_SPECIFIC_INSTRUCTIONS[documentType] ?? '';
 
   let response: GenerateContentResponse;
   try {
-    response = await client.models.generateContent({
+    response = await callWithRetry(client, {
       model,
       contents: [
         { inlineData: { mimeType, data: imageBuffer.toString('base64') } },
         {
           text: [
             `Read this Nigerian ${documentType.replaceAll('_', ' ')} document.`,
+            specificGuidance,
             'Extract only text that is visibly printed. Do not guess missing values.',
             `Prefer these field names when they apply: ${hints.join(', ')}.`,
             'Dates must be YYYY-MM-DD. confidence is a number from 0 to 1.',
             'Return JSON {"fields":[{"name":"","value":"","confidence":0}]}.',
-          ].join(' '),
+          ].filter(Boolean).join(' '),
         },
       ],
       config: {
@@ -140,10 +290,10 @@ async function extractWithGemini(
   if (!text) {
     throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
-  return parseModelFields(text);
+  return parseModelFields(text, documentType);
 }
 
-function parseModelFields(raw: string): ExtractedField[] {
+function parseModelFields(raw: string, documentType?: DocumentType): ExtractedField[] {
   const unwrapped = unwrapJson(raw);
   let parsed: unknown;
   try {
@@ -163,7 +313,7 @@ function parseModelFields(raw: string): ExtractedField[] {
 
   const fields: ExtractedField[] = [];
   for (const entry of list) {
-    const field = parseField(entry);
+    const field = parseField(entry, documentType);
     if (field) fields.push(field);
   }
   if (fields.length === 0) {
@@ -172,14 +322,22 @@ function parseModelFields(raw: string): ExtractedField[] {
   return fields;
 }
 
-function parseField(entry: unknown): ExtractedField | undefined {
+function parseField(entry: unknown, documentType?: DocumentType): ExtractedField | undefined {
   if (!isRecord(entry)) return undefined;
   if (typeof entry.name !== 'string' || typeof entry.value !== 'string') return undefined;
 
-  const name = entry.name.trim().toLowerCase();
-  const value = entry.value.trim();
+  const name = normalizeFieldName(entry.name, documentType);
+  let value = entry.value.trim();
   if (!/^[a-z0-9_]{1,64}$/.test(name) || value.length === 0 || value.length > 300) {
     return undefined;
+  }
+
+  if (name.includes('date') || name.includes('expiry') || name.includes('birth')) {
+    value = normalizeDateValue(value);
+  }
+
+  if (name === 'plate_number') {
+    value = value.toUpperCase().replace(/\s+/g, '');
   }
 
   const confidence = typeof entry.confidence === 'number' ? entry.confidence : Number.NaN;
