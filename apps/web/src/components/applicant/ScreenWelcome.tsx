@@ -5,9 +5,7 @@ import {
   FileBadge,
   ClipboardCheck,
   Files,
-  FileCheck2,
   Receipt,
-  ScanFace,
   Lock,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
@@ -16,22 +14,20 @@ interface ScreenWelcomeProps {
   onStart: () => void;
   partnerName?: string;
   location?: string;
+  requiredDocuments?: Array<{ type: string; label: string; required?: boolean }>;
 }
-
-const REQUIRED_DOCUMENTS = [
-  { label: "Driver’s licence", Icon: CreditCard },
-  { label: 'Hackney permit', Icon: FileBadge },
-  { label: 'VIO inspection certificate', Icon: ClipboardCheck },
-  { label: 'Vehicle papers', Icon: Files },
-  { label: 'Proof of ownership', Icon: FileCheck2 },
-  { label: 'A recent receipt', Icon: Receipt },
-  { label: 'A selfie', Icon: ScanFace },
-];
 
 export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
   onStart,
   partnerName = 'Wheelers',
   location = 'Lagos',
+  requiredDocuments = [
+    { type: 'drivers_licence', label: "Driver's Licence", required: true },
+    { type: 'hackney_permit', label: 'Hackney Permit', required: true },
+    { type: 'vio_certificate', label: 'VIO Inspection Certificate', required: true },
+    { type: 'vehicle_papers', label: 'Vehicle Papers', required: false },
+    { type: 'receipt', label: 'Receipt / Insurance Certificate', required: false },
+  ],
 }) => {
   return (
     <div className="flex flex-col flex-1 justify-between">
@@ -62,15 +58,32 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
           </h2>
 
           <div className="space-y-3">
-            {REQUIRED_DOCUMENTS.map((doc, idx) => {
-              const { label, Icon } = doc;
+            {requiredDocuments.map((doc, idx) => {
+              const isRequired = doc.required !== false;
+              let Icon = Files;
+              if (doc.type === 'drivers_licence') Icon = CreditCard;
+              else if (doc.type === 'hackney_permit') Icon = FileBadge;
+              else if (doc.type === 'vio_certificate') Icon = ClipboardCheck;
+              else if (doc.type === 'receipt') Icon = Receipt;
+
               return (
-                <div key={idx} className="flex items-center gap-3.5 text-slate-800">
-                  <div className="w-5 h-5 flex items-center justify-center text-slate-700 shrink-0">
-                    <Icon className="w-[18px] h-[18px] text-slate-700" strokeWidth={1.75} />
+                <div key={idx} className="flex items-center justify-between gap-3.5 text-slate-800">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-5 h-5 flex items-center justify-center text-slate-700 shrink-0">
+                      <Icon className="w-[18px] h-[18px] text-slate-700" strokeWidth={1.75} />
+                    </div>
+                    <span className="text-[15px] text-slate-800 font-normal leading-normal">
+                      {doc.label}
+                    </span>
                   </div>
-                  <span className="text-[15px] text-slate-800 font-normal leading-normal">
-                    {label}
+                  <span
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                      isRequired
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {isRequired ? 'Required' : 'Optional'}
                   </span>
                 </div>
               );

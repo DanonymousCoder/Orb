@@ -10,7 +10,6 @@ import {
 } from '@orb/shared';
 import { loadBusinessConfig } from '@orb/config';
 import type { PreviouslySeenHashRecord } from '@orb/rules';
-import { SAMPLE_APPLICATIONS } from '../fixtures/applicants.js';
 import {
   buildStoragePath,
   createDocumentId,
@@ -51,10 +50,32 @@ const submitRateLimiter = createRateLimiter({
   message: 'Too many submission requests. Please wait a moment and try again.',
 });
 
-// In-memory application store initialized with stub samples
-const applicationStore: Map<string, Application> = new Map(
-  SAMPLE_APPLICATIONS.map((app) => [app.id, { ...app }]),
-);
+// In-memory application store (starts empty; queue reflects only real runtime data)
+const applicationStore: Map<string, Application> = new Map();
+
+/**
+ * Test helper: seed fixture applications for tests only. Never used at runtime.
+ */
+export function seedTestApplications(apps: Application[]): void {
+  applicationStore.clear();
+  for (const app of apps) {
+    applicationStore.set(app.id, { ...app });
+  }
+}
+
+/**
+ * Wipes all applications and clears storage documents.
+ */
+export async function resetData(): Promise<{ applicationsCleared: number }> {
+  const count = applicationStore.size;
+  applicationStore.clear();
+  const storage = getObjectStorage();
+  const storageWithClear = storage as unknown as { clear?: () => void | Promise<void> };
+  if (typeof storageWithClear.clear === 'function') {
+    await storageWithClear.clear();
+  }
+  return { applicationsCleared: count };
+}
 
 // Statuses from which an applicant may (re)submit for verification
 const SUBMITTABLE_STATUSES: ApplicationStatus[] = ['draft', 'submitted', 'needs_fix'];
@@ -151,9 +172,20 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       applicant: {
         fullName: app.applicant.fullName,
         phoneNumber: app.applicant.phoneNumber,
+        vehiclePlateNumber: app.applicant.vehiclePlateNumber,
       },
       expiresAt: app.tokenExpiresAt,
     };
+  });
+
+  // POST /admin/reset-data - wipes all applications, documents and audit events in current storage
+  fastify.post('/admin/reset-data', async (_req, reply) => {
+    const result = await resetData();
+    return reply.status(200).send({
+      success: true,
+      message: `Reset complete. Wiped ${result.applicationsCleared} applications and storage documents.`,
+      cleared: result.applicationsCleared,
+    });
   });
 
   // GET /applications - list all applications with optional filtering (review queue route)
@@ -335,14 +367,67 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (err) {
       if (err instanceof ExtractionError) {
         if (err.code === 'input') return reply.badRequest(err.message);
-        const statusCode = err.code === 'config' ? 503 : 502;
-        return reply.status(statusCode).send({
-          statusCode,
-          error: statusCode === 503 ? 'Service Unavailable' : 'Bad Gateway',
-          message: err.message,
+        // Live extraction failed: mark document clearly as unreadable, never invented fields
+        const unreadableDoc: Document = {
+          id: docId,
+          type,
+          fileName,
+          mimeType: storedMime,
+          storagePath,
+          perceptualHash: perceptualHash || undefined,
+          uploadedAt: new Date().toISOString(),
+          extractedFields: [
+            {
+              name: 'extraction_status',
+              value: 'could not read, please retake',
+              confidence: 0,
+            },
+          ],
+        };
+        app.documents.push(unreadableDoc);
+        app.updatedAt = new Date().toISOString();
+        if (imageBuffer.length > 0) {
+          try {
+            await storage.put(storagePath, imageBuffer, storedMime);
+          } catch {
+            // ignore storage failure on unreadable document
+          }
+        }
+        return reply.status(422).send({
+          statusCode: 422,
+          error: 'Unprocessable Entity',
+          message: 'could not read, please retake',
+          documentId: docId,
         });
       }
       throw err;
+    }
+
+    if (!extractedFields || extractedFields.length === 0) {
+      const unreadableDoc: Document = {
+        id: docId,
+        type,
+        fileName,
+        mimeType: storedMime,
+        storagePath,
+        perceptualHash: perceptualHash || undefined,
+        uploadedAt: new Date().toISOString(),
+        extractedFields: [
+          {
+            name: 'extraction_status',
+            value: 'could not read, please retake',
+            confidence: 0,
+          },
+        ],
+      };
+      app.documents.push(unreadableDoc);
+      app.updatedAt = new Date().toISOString();
+      return reply.status(422).send({
+        statusCode: 422,
+        error: 'Unprocessable Entity',
+        message: 'could not read, please retake',
+        documentId: docId,
+      });
     }
 
     if (imageBuffer.length > 0) {

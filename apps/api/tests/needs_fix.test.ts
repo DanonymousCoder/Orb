@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import type { DocumentType } from '@orb/shared';
 import { buildApp } from '../src/app.js';
 import { signSession } from '../src/auth/session.js';
 import { resetRateLimits } from '../src/auth/rate-limit.js';
+import { seedTestApplications } from '../src/routes/applications.js';
+import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 
 beforeAll(() => {
+  seedTestApplications(SAMPLE_APPLICATIONS);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-20T12:00:00.000Z'));
 });
@@ -67,7 +70,8 @@ describe('Needs Fix Remediation Loop', () => {
 
     // 2. Driver uploads documents, but receipt is an exact duplicate of an existing application's receipt
     await attach(created.token, 'drivers_licence', '1234123412341234');
-    await attach(created.token, 'vehicle_papers', '5678567856785678');
+    await attach(created.token, 'hackney_permit', '5678567856785678');
+    await attach(created.token, 'vio_certificate', '9012901290129012');
     // '3c4d5e6f708192a3' is fixture app-001's receipt
     await attach(created.token, 'receipt', '3c4d5e6f708192a3');
 
@@ -113,12 +117,12 @@ describe('Needs Fix Remediation Loop', () => {
     expect(validateData.valid).toBe(true);
     expect(validateData.status).toBe('needs_fix');
     expect(validateData.decisionNote).toBe(fixNote);
-    expect(validateData.documents.length).toBe(3);
+    expect(validateData.documents.length).toBe(4);
 
     // 6. Driver replaces the problematic receipt with a fresh, valid receipt image
     const replacementReceiptHash = '9999888877776666';
     const attachReplaceRes = await attach(created.token, 'receipt', replacementReceiptHash);
-    expect(attachReplaceRes.application.documents.length).toBe(4);
+    expect(attachReplaceRes.application.documents.length).toBe(5);
 
     // 7. Driver resubmits the application
     const submit2Res = await submit(created.token);

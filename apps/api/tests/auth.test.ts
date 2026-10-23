@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { STAFF_SESSION_COOKIE, type StaffUser } from '@orb/shared';
 import { buildApp } from '../src/app.js';
 import {
@@ -9,10 +9,15 @@ import {
   buildClearCookieHeader,
 } from '../src/auth/session.js';
 import { resetRateLimits } from '../src/auth/rate-limit.js';
+import { seedTestApplications } from '../src/routes/applications.js';
+import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 
 describe('Auth & Session Security', () => {
   const app = buildApp();
   afterAll(() => app.close());
+  beforeAll(() => {
+    seedTestApplications(SAMPLE_APPLICATIONS);
+  });
   beforeEach(() => {
     resetRateLimits();
   });
@@ -385,8 +390,8 @@ describe('Auth & Session Security', () => {
         method: 'POST',
         url: `/applications/${createdApp.token}/documents`,
         payload: {
-          type: 'vehicle_papers',
-          fileName: 'papers.jpg',
+          type: 'hackney_permit',
+          fileName: 'hackney.jpg',
           mimeType: 'image/jpeg',
           perceptualHash: 'abcdef1234567890',
         },
@@ -395,8 +400,8 @@ describe('Auth & Session Security', () => {
         method: 'POST',
         url: `/applications/${createdApp.token}/documents`,
         payload: {
-          type: 'receipt',
-          fileName: 'receipt.jpg',
+          type: 'vio_certificate',
+          fileName: 'vio.jpg',
           mimeType: 'image/jpeg',
           perceptualHash: 'fedcba0987654321',
         },

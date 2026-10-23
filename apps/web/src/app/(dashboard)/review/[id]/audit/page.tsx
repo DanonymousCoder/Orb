@@ -34,63 +34,6 @@ interface TimelineEvent {
   badge?: string;
 }
 
-const DEFAULT_EVENTS: TimelineEvent[] = [
-  {
-    time: '09:52',
-    tz: 'WAT',
-    title: 'Application link opened',
-    description: 'Opened the Wheelers Lagos document submission link.',
-    actor: 'Adaeze Okafor · Applicant',
-    icon: LinkIcon,
-    iconBg: 'bg-slate-100 text-slate-600',
-  },
-  {
-    time: '10:04',
-    tz: 'WAT',
-    title: 'Documents uploaded',
-    description: 'Licence, Hackney permit, VIO certificate, Vehicle papers and Receipt uploaded.',
-    actor: 'Adaeze Okafor · Applicant',
-    icon: UploadCloud,
-    iconBg: 'bg-slate-100 text-slate-600',
-  },
-  {
-    time: '10:05',
-    tz: 'WAT',
-    title: 'Checks run',
-    description: 'Fields extracted and document rules evaluated. Licence result recorded from Prembly.',
-    actor: 'Orb · Automated checks',
-    icon: SlidersHorizontal,
-    iconBg: 'bg-slate-100 text-slate-600',
-  },
-  {
-    time: '10:05',
-    tz: 'WAT',
-    title: 'Application flagged',
-    description: '3 flags: plate mismatch, reused receipt and Hackney permit near expiry.',
-    actor: 'Orb · Rules engine',
-    icon: Flag,
-    iconBg: 'bg-amber-50 text-amber-700 border border-amber-200',
-  },
-  {
-    time: '10:18',
-    tz: 'WAT',
-    title: 'Reviewed by staff',
-    description: 'Opened the flagged application and reviewed the documents, extracted fields and checks.',
-    actor: 'Staff Reviewer · Reviewer',
-    icon: UserCheck,
-    iconBg: 'bg-blue-50 text-blue-700 border border-blue-200',
-  },
-  {
-    time: '10:24',
-    tz: 'WAT',
-    title: 'Fix requested',
-    description: 'Requested a current Hackney permit matching ABC-123DE and an original Receipt for this application.',
-    actor: 'Staff Reviewer · Reviewer',
-    icon: Send,
-    iconBg: 'bg-amber-50 text-amber-700 border border-amber-200',
-    badge: 'Fix requested',
-  },
-];
 
 function formatEventTime(isoString: string): { time: string; tz: string } {
   try {
@@ -208,7 +151,7 @@ export default function ApplicationAuditLogPage() {
   const id = (params?.id as string) || 'ORB-2026-0148';
   const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
   const [appData, setAppData] = useState<Application | null>(null);
-  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>(DEFAULT_EVENTS);
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
 
   useEffect(() => {
     setStaffUser(getStaffSession());
@@ -224,10 +167,14 @@ export default function ApplicationAuditLogPage() {
           if (app.auditLog && app.auditLog.length > 0) {
             const mapped = app.auditLog.map((ev) => mapAuditEventToTimeline(ev, app));
             setTimelineEvents(mapped);
+          } else {
+            setTimelineEvents([]);
           }
         }
       } catch {
-        // Fallback to default
+        if (isMounted) {
+          setTimelineEvents([]);
+        }
       }
     }
     fetchAudit();
@@ -236,10 +183,13 @@ export default function ApplicationAuditLogPage() {
     };
   }, [id]);
 
-  const applicantName = appData?.applicant?.fullName || 'Adaeze Okafor';
-  const parts = applicantName.split(/\s+/);
-  const initials = parts.length >= 2 ? `${parts[0][0]}${parts[1][0]}`.toUpperCase() : parts[0][0].toUpperCase();
-  const plate = appData?.applicant?.vehiclePlateNumber || 'ABC-123DE';
+  const applicantName = appData?.applicant?.fullName || '—';
+  const parts = applicantName === '—' ? [] : applicantName.split(/\s+/);
+  const initials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+      : parts[0]?.[0]?.toUpperCase() || '—';
+  const plate = appData?.applicant?.vehiclePlateNumber || '—';
   const businessName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
   const statusDisplay = appData?.status === 'cleared'
     ? 'Cleared'
@@ -363,7 +313,12 @@ export default function ApplicationAuditLogPage() {
 
           {/* Timeline Events List */}
           <div className="p-6 relative space-y-6">
-            {timelineEvents.map((evt, idx) => {
+            {timelineEvents.length === 0 ? (
+              <p className="text-center py-8 text-xs text-slate-400">
+                No audit events recorded for this application.
+              </p>
+            ) : (
+              timelineEvents.map((evt, idx) => {
               const IconComp = evt.icon;
               return (
                 <div key={idx} className="relative flex items-start gap-4 group">
@@ -413,7 +368,7 @@ export default function ApplicationAuditLogPage() {
                   </div>
                 </div>
               );
-            })}
+            }))}
           </div>
 
           {/* Timeline Security Notice Footer */}

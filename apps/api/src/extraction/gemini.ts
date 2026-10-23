@@ -133,12 +133,12 @@ async function extractWithGemini(
       },
     });
   } catch {
-    throw new ExtractionError('provider', 'Vision extraction request failed');
+    throw new ExtractionError('provider', 'could not read, please retake');
   }
 
   const text = response.text?.trim();
   if (!text) {
-    throw new ExtractionError('invalid_response', 'Vision model returned no fields');
+    throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
   return parseModelFields(text);
 }
@@ -149,7 +149,7 @@ function parseModelFields(raw: string): ExtractedField[] {
   try {
     parsed = JSON.parse(unwrapped);
   } catch {
-    throw new ExtractionError('invalid_response', 'Vision model returned non-JSON output');
+    throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
 
   const list = Array.isArray(parsed)
@@ -158,7 +158,7 @@ function parseModelFields(raw: string): ExtractedField[] {
       ? parsed.fields
       : null;
   if (!list) {
-    throw new ExtractionError('invalid_response', 'Vision model JSON did not contain fields');
+    throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
 
   const fields: ExtractedField[] = [];
@@ -166,8 +166,8 @@ function parseModelFields(raw: string): ExtractedField[] {
     const field = parseField(entry);
     if (field) fields.push(field);
   }
-  if (fields.length === 0 && list.length > 0) {
-    throw new ExtractionError('invalid_response', 'Vision model fields could not be read');
+  if (fields.length === 0) {
+    throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
   return fields;
 }
@@ -238,7 +238,7 @@ function stubFields(documentType: DocumentType): ExtractedField[] {
         { name: 'permit_number', value: 'HKN-LAG-2026-88', confidence: 0.92 },
         { name: 'plate_number', value: 'KJA-428AA', confidence: 0.97 },
         { name: 'issued_to', value: 'Adaeze Okafor', confidence: 0.94 },
-        { name: 'expiry_date', value: '2026-11-01', confidence: 0.96 },
+        { name: 'expiry_date', value: '2027-11-01', confidence: 0.96 },
       ];
 
     case 'selfie':

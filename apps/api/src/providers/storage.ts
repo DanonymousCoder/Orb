@@ -38,6 +38,10 @@ export class MemoryObjectStorage implements ObjectStorage {
     }
     return Buffer.from(found);
   }
+
+  clear(): void {
+    this.objects.clear();
+  }
 }
 
 interface TokenResponse {
@@ -129,6 +133,10 @@ export function createObjectStorage(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
 ): ObjectStorage {
+  // If Cloud Storage is wired with STORAGE_BUCKET and not in test, default to GcsObjectStorage
+  if (env.STORAGE_BUCKET?.trim() && env.NODE_ENV !== 'test') {
+    return new GcsObjectStorage(env.STORAGE_BUCKET.trim(), fetchImpl);
+  }
   if (env.API_MODE === 'live') {
     const bucket = env.STORAGE_BUCKET?.trim();
     if (!bucket) {

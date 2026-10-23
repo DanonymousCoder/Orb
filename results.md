@@ -1,16 +1,16 @@
 # Orb Verification Test Set Results
 
-**Run Date:** 2026-10-22T15:59:05.627Z
-**API Mode:** in-process
-**Total Cases:** 3 | **Passed:** 3 | **Failed:** 0 | **Success Rate:** 100%
+**Run Date:** 2026-10-23T11:51:12.495Z
+**API Mode:** http
+**Total Cases:** 3 | **Passed:** 0 | **Failed:** 3 | **Success Rate:** 0%
 
 ## Test Summary
 
 | # | File | Document Type | Applicant Name | Expected | Actual | Flags Raised | Time | Match |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :-: | :-: |
-| 1 | `sample-docs/sample_licence_valid.jpg` | `drivers_licence` | Adaeze Okafor | `cleared` | `cleared` | — | 15ms | ✅ YES |
-| 2 | `sample-docs/sample_licence_mismatch.jpg` | `drivers_licence` | Musa Bello | `flagged` | `flagged` | `check-name-mismatch:doc-mvjq7mhj-7drd0d`, `check-name-mismatch:doc-mvjq7mhj-i4mbad`, `check-reused-image-exact:doc-mvjq7mhj-i4mbad`, `check-reused-image-exact:doc-mvjq7mhj-s5lxio` | 4ms | ✅ YES |
-| 3 | `sample-docs/sample_receipt_duplicate.jpg` | `receipt` | Adaeze Okafor | `needs_fix` | `needs_fix` | `check-reused-image-similar:doc-mvjq7mhl-jp8g5o`, `check-reused-image-exact:doc-mvjq7mhl-fo7ffo`, `check-reused-image-exact:doc-mvjq7mhl-hcinwz` | 2ms | ✅ YES |
+| 1 | `sample-docs/PLACEHOLDER_wheelers_drivers_licence.jpg` | `drivers_licence` | [Replace with applicant name on driver licence] | `cleared` | `placeholder_pending` | — | 7ms | ❌ NO |
+| 2 | `sample-docs/PLACEHOLDER_wheelers_hackney_permit.jpg` | `hackney_permit` | [Replace with applicant name on hackney permit] | `cleared` | `placeholder_pending` | — | 3ms | ❌ NO |
+| 3 | `sample-docs/PLACEHOLDER_wheelers_vio_certificate.jpg` | `vio_certificate` | [Replace with applicant name on VIO cert] | `cleared` | `placeholder_pending` | — | 5ms | ❌ NO |
 
 ---
 

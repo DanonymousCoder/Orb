@@ -22,8 +22,15 @@ export default async function ApplicantApplyPage({ params, searchParams }: Apply
     icon: 'notFound' | 'expired' | 'alreadySubmitted' | 'generic';
   } | null = null;
 
+  let validatedData: {
+    businessId?: string;
+    applicant?: { fullName: string; phoneNumber?: string; vehiclePlateNumber?: string };
+    documents?: Array<{ id: string; type: string; fileName: string }>;
+  } | null = null;
+
   try {
-    await orbApiClient.validateToken(token);
+    const res = await orbApiClient.validateToken(token);
+    validatedData = res;
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 404) {
@@ -59,8 +66,6 @@ export default async function ApplicantApplyPage({ params, searchParams }: Apply
         };
       }
     } else {
-      // If API server is unreachable during build or SSR in stub mode, allow container demo flow
-      // but log warning
       console.warn('Could not validate token via API:', err);
     }
   }
@@ -113,5 +118,13 @@ export default async function ApplicantApplyPage({ params, searchParams }: Apply
     );
   }
 
-  return <ApplicantFlowContainer token={token} initialStep={initialStep} />;
+  return (
+    <ApplicantFlowContainer
+      token={token}
+      initialStep={initialStep}
+      businessId={validatedData?.businessId}
+      initialApplicant={validatedData?.applicant}
+      initialDocuments={validatedData?.documents}
+    />
+  );
 }

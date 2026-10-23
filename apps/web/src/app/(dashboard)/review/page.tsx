@@ -114,7 +114,7 @@ function computeAverageTurnaround(apps: Application[]): string {
 }
 
 function computeClearedAutomaticallyPct(apps: Application[]): string {
-  if (apps.length === 0) return '0%';
+  if (apps.length === 0) return '—';
   const autoCleared = apps.filter((app) => {
     const hasAutoEvent = app.auditLog?.some((e) => e.type === 'APPLICATION_CLEARED_AUTOMATICALLY');
     const hasStaffDecision = app.auditLog?.some((e) => e.type === 'STAFF_DECISION_RECORDED');
@@ -285,21 +285,30 @@ export default function ApplicationReviewQueuePage() {
   }, [loadLiveApplications]);
 
   // Compute live metrics
-  const waitingCount = items.filter(
-    (item) => item.status === 'In review' || item.status === 'Needs review',
-  ).length;
+  const hasRealData = rawApplications.length > 0;
+  const waitingCount = !hasRealData
+    ? '—'
+    : items.filter(
+        (item) => item.status === 'In review' || item.status === 'Needs review',
+      ).length;
   const clearedCount = items.filter((item) => item.status === 'Cleared').length;
   const needsFixCount = items.filter((item) => item.status === 'Needs fix').length;
 
   const avgReviewerTime = isStubMode
     ? 'Demo data'
-    : computeAverageReviewerTime(rawApplications);
+    : hasRealData
+      ? computeAverageReviewerTime(rawApplications)
+      : '—';
   const avgTurnaround = isStubMode
     ? 'Demo data'
-    : computeAverageTurnaround(rawApplications);
+    : hasRealData
+      ? computeAverageTurnaround(rawApplications)
+      : '—';
   const clearedAutoPct = isStubMode
     ? 'Demo data'
-    : computeClearedAutomaticallyPct(rawApplications);
+    : hasRealData
+      ? computeClearedAutomaticallyPct(rawApplications)
+      : '—';
 
   const filteredItems = items.filter((item) => {
     // Tab filter
@@ -580,10 +589,26 @@ export default function ApplicationReviewQueuePage() {
                     </button>
                   </td>
                 </tr>
+              ) : rawApplications.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-16 text-center text-slate-500">
+                    <Inbox className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                    <p className="text-base font-semibold text-slate-800">No applications yet</p>
+                    <p className="text-xs text-slate-500 mt-1 mb-4">Create an invite to get started.</p>
+                    <button
+                      type="button"
+                      onClick={() => setIsInviteModalOpen(true)}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>Create invite</span>
+                    </button>
+                  </td>
+                </tr>
               ) : filteredItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
-                    No applications found.
+                    No applications match your filter.
                   </td>
                 </tr>
               ) : (
@@ -733,7 +758,9 @@ export default function ApplicationReviewQueuePage() {
               1
             </span>
 
-            <span className="text-slate-400">of 19</span>
+            <span className="text-slate-400">
+              of {Math.max(1, Math.ceil(filteredItems.length / 20))}
+            </span>
 
             <button
               type="button"
@@ -749,7 +776,6 @@ export default function ApplicationReviewQueuePage() {
       {/* Page Footer */}
       <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 pt-4 pb-8 gap-2">
         <span>AI reads. Rules check. Your team decides.</span>
-        <span>Sample workspace · All applicants are fictional</span>
       </div>
 
       {/* Create Invite Modal */}

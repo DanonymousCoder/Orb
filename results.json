@@ -1,60 +1,47 @@
 {
-  "timestamp": "2026-10-22T15:59:05.627Z",
-  "apiMode": "in-process",
+  "timestamp": "2026-10-23T11:51:12.491Z",
+  "apiMode": "http",
   "total": 3,
-  "passed": 3,
-  "failed": 0,
-  "successRate": 100,
-  "durationMs": 21,
+  "passed": 0,
+  "failed": 3,
+  "successRate": 0,
+  "durationMs": 15,
   "results": [
     {
       "index": 1,
-      "file": "sample-docs/sample_licence_valid.jpg",
+      "file": "sample-docs/PLACEHOLDER_wheelers_drivers_licence.jpg",
       "documentType": "drivers_licence",
-      "applicantName": "Adaeze Okafor",
+      "applicantName": "[Replace with applicant name on driver licence]",
       "expectedOutcome": "cleared",
-      "actualOutcome": "cleared",
+      "actualOutcome": "placeholder_pending",
       "expectedFlags": [],
       "actualFlags": [],
-      "timeTakenMs": 15,
-      "match": true
+      "timeTakenMs": 7,
+      "match": false
     },
     {
       "index": 2,
-      "file": "sample-docs/sample_licence_mismatch.jpg",
-      "documentType": "drivers_licence",
-      "applicantName": "Musa Bello",
-      "expectedOutcome": "flagged",
-      "actualOutcome": "flagged",
-      "expectedFlags": [
-        "check-name-mismatch"
-      ],
-      "actualFlags": [
-        "check-name-mismatch:doc-mvjq7mhj-7drd0d",
-        "check-name-mismatch:doc-mvjq7mhj-i4mbad",
-        "check-reused-image-exact:doc-mvjq7mhj-i4mbad",
-        "check-reused-image-exact:doc-mvjq7mhj-s5lxio"
-      ],
-      "timeTakenMs": 4,
-      "match": true
+      "file": "sample-docs/PLACEHOLDER_wheelers_hackney_permit.jpg",
+      "documentType": "hackney_permit",
+      "applicantName": "[Replace with applicant name on hackney permit]",
+      "expectedOutcome": "cleared",
+      "actualOutcome": "placeholder_pending",
+      "expectedFlags": [],
+      "actualFlags": [],
+      "timeTakenMs": 3,
+      "match": false
     },
     {
       "index": 3,
-      "file": "sample-docs/sample_receipt_duplicate.jpg",
-      "documentType": "receipt",
-      "applicantName": "Adaeze Okafor",
-      "expectedOutcome": "needs_fix",
-      "actualOutcome": "needs_fix",
-      "expectedFlags": [
-        "check-reused-image-exact"
-      ],
-      "actualFlags": [
-        "check-reused-image-similar:doc-mvjq7mhl-jp8g5o",
-        "check-reused-image-exact:doc-mvjq7mhl-fo7ffo",
-        "check-reused-image-exact:doc-mvjq7mhl-hcinwz"
-      ],
-      "timeTakenMs": 2,
-      "match": true
+      "file": "sample-docs/PLACEHOLDER_wheelers_vio_certificate.jpg",
+      "documentType": "vio_certificate",
+      "applicantName": "[Replace with applicant name on VIO cert]",
+      "expectedOutcome": "cleared",
+      "actualOutcome": "placeholder_pending",
+      "expectedFlags": [],
+      "actualFlags": [],
+      "timeTakenMs": 5,
+      "match": false
     }
   ]
 }

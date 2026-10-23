@@ -95,7 +95,7 @@ describe('extractFields', () => {
       extractFields(Buffer.from('image-bytes'), 'national_id', { mode: 'live', client }),
     ).rejects.toMatchObject({
       code: 'provider',
-      message: 'Vision extraction request failed',
+      message: 'could not read, please retake',
     });
   });
 });

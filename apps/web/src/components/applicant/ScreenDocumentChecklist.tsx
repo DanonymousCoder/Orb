@@ -17,6 +17,7 @@ export interface DocumentItem {
   title: string;
   status: 'not_started' | 'needs_fix' | 'uploaded' | 'cleared' | 'in_review';
   iconType: string;
+  required?: boolean;
 }
 
 interface ScreenDocumentChecklistProps {
@@ -27,60 +28,56 @@ interface ScreenDocumentChecklistProps {
   documents?: DocumentItem[];
 }
 
-const DEFAULT_DOCUMENTS: DocumentItem[] = [
-  {
-    id: 'drivers_licence',
-    title: "Driver’s licence",
-    status: 'not_started',
-    iconType: 'credit_card',
-  },
-  {
-    id: 'hackney_permit',
-    title: 'Hackney permit',
-    status: 'needs_fix',
-    iconType: 'file_badge',
-  },
-  {
-    id: 'vio_certificate',
-    title: 'VIO inspection certificate',
-    status: 'not_started',
-    iconType: 'clipboard_check',
-  },
-  {
-    id: 'vehicle_papers',
-    title: 'Vehicle papers',
-    status: 'uploaded',
-    iconType: 'files',
-  },
-  {
-    id: 'proof_of_ownership',
-    title: 'Proof of ownership',
-    status: 'uploaded',
-    iconType: 'file_check',
-  },
-  {
-    id: 'receipt',
-    title: 'A recent receipt',
-    status: 'uploaded',
-    iconType: 'receipt',
-  },
-  {
-    id: 'selfie',
-    title: 'A selfie',
-    status: 'not_started',
-    iconType: 'scan_face',
-  },
-];
-
 export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = ({
   onSelectDocument,
   onPrimaryAction,
-  applicantName = 'Adaeze Okafor',
-  plateNumber = 'ABC-123DE',
-  documents = DEFAULT_DOCUMENTS,
+  applicantName = '',
+  plateNumber = '',
+  documents = [
+    {
+      id: 'drivers_licence',
+      title: "Driver’s licence",
+      status: 'not_started',
+      iconType: 'credit_card',
+      required: true,
+    },
+    {
+      id: 'hackney_permit',
+      title: 'Hackney permit',
+      status: 'not_started',
+      iconType: 'file_badge',
+      required: true,
+    },
+    {
+      id: 'vio_certificate',
+      title: 'VIO inspection certificate',
+      status: 'not_started',
+      iconType: 'clipboard_check',
+      required: true,
+    },
+    {
+      id: 'vehicle_papers',
+      title: 'Vehicle papers',
+      status: 'not_started',
+      iconType: 'files',
+      required: false,
+    },
+    {
+      id: 'receipt',
+      title: 'A recent receipt',
+      status: 'not_started',
+      iconType: 'receipt',
+      required: false,
+    },
+  ],
 }) => {
-  const completedCount = documents.filter((d) => d.status === 'uploaded' || d.status === 'cleared').length;
-  const totalCount = documents.length;
+  const requiredDocs = documents.filter((d) => d.required !== false);
+  const completedRequiredCount = requiredDocs.filter(
+    (d) => d.status === 'uploaded' || d.status === 'cleared',
+  ).length;
+  const totalUploadedCount = documents.filter(
+    (d) => d.status === 'uploaded' || d.status === 'cleared',
+  ).length;
 
   const renderIcon = (type: string, status: string) => {
     const iconClass = 'w-5 h-5';
@@ -146,14 +143,18 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
         {/* Progress Tracker Section */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-[14px]">
-            <span className="font-semibold text-slate-900">{completedCount} of {totalCount} done</span>
-            <span className="text-slate-500 font-normal">Documents</span>
+            <span className="font-semibold text-slate-900">
+              {completedRequiredCount} of {requiredDocs.length} required done
+            </span>
+            <span className="text-slate-500 font-normal">
+              {totalUploadedCount} of {documents.length} uploaded
+            </span>
           </div>
 
-          {/* 7 Segmented Bars */}
+          {/* Segmented Progress Bars for Required Docs */}
           <div className="flex items-center gap-1.5 w-full">
-            {documents.map((doc, idx) => {
-              const isFilled = idx < completedCount;
+            {requiredDocs.map((doc, idx) => {
+              const isFilled = idx < completedRequiredCount;
               return (
                 <div
                   key={idx}
@@ -170,6 +171,7 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
         <div className="space-y-3">
           {documents.map((doc) => {
             const isNeedsFix = doc.status === 'needs_fix';
+            const isRequired = doc.required !== false;
 
             return (
               <div
@@ -186,9 +188,20 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
                   {renderIcon(doc.iconType, doc.status)}
 
                   <div className="space-y-1.5 min-w-0">
-                    <p className="text-[15.5px] font-medium text-slate-900 leading-none truncate">
-                      {doc.title}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <p className="text-[15.5px] font-medium text-slate-900 leading-none truncate">
+                        {doc.title}
+                      </p>
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.2 rounded ${
+                          isRequired
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {isRequired ? 'Required' : 'Optional'}
+                      </span>
+                    </div>
                     <div>
                       <StatusChip status={doc.status} size="sm" />
                     </div>
@@ -208,7 +221,9 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
       {/* Sticky Bottom Actions */}
       <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
         <Button onClick={onPrimaryAction} variant="primary">
-          Upload driver’s licence
+          {completedRequiredCount >= requiredDocs.length
+            ? 'Review and submit'
+            : 'Upload required documents'}
         </Button>
         <p className="text-center text-[13px] text-slate-500 font-normal">
           Your uploads are saved as you go

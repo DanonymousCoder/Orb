@@ -124,7 +124,7 @@ function providerReturning(record: Partial<KycRecord> | Error): KycProvider {
 describe('findMissingDocuments', () => {
   it('lists required document types that have not been uploaded', () => {
     const missing = findMissingDocuments(application([licence()]), wheelers);
-    expect(missing.map((d) => d.type)).toEqual(['vehicle_papers', 'receipt']);
+    expect(missing.map((d) => d.type)).toEqual(['hackney_permit', 'vio_certificate']);
   });
 
   it('returns nothing once every required document is present', () => {
