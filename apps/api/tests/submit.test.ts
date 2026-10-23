@@ -68,7 +68,7 @@ const HASHES = {
 } as const;
 
 describe('POST /applications/:id/submit', () => {
-  it('clears an application whose documents pass every check', async () => {
+  it('sets status to precheck_passed when documents pass every check, then cleared only by signed-in staff', async () => {
     const created = await createApplication();
     await attach(created.token, 'hackney_permit', HASHES.cleared[0]);
     await attach(created.token, 'vio_certificate', HASHES.cleared[1]);
@@ -77,7 +77,7 @@ describe('POST /applications/:id/submit', () => {
 
     expect(response.statusCode).toBe(200);
     const { application } = response.json();
-    expect(application.status).toBe('cleared');
+    expect(application.status).toBe('precheck_passed');
     expect(application.riskLevel).toBe('low');
     expect(application.checkResults.length).toBeGreaterThan(0);
     expect(application.auditLog.map((e: { type: string }) => e.type)).toEqual([
@@ -85,8 +85,32 @@ describe('POST /applications/:id/submit', () => {
       'DOCUMENT_ATTACHED',
       'DOCUMENT_ATTACHED',
       'APPLICATION_SUBMITTED',
-      'APPLICATION_CLEARED_AUTOMATICALLY',
+      'APPLICATION_PRECHECK_PASSED',
     ]);
+
+    // Only a signed-in staff decision can set "cleared", recording who approved it
+    const decisionRes = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/decision`,
+      headers: {
+        authorization: `Bearer ${staffToken}`,
+      },
+      payload: {
+        decision: 'cleared',
+        note: 'Approved by compliance staff',
+      },
+    });
+
+    expect(decisionRes.statusCode).toBe(200);
+    const clearedApp = decisionRes.json().application;
+    expect(clearedApp.status).toBe('cleared');
+    expect(clearedApp.reviewedBy).toBe('Adebayo Ogundipe');
+    const decisionAudit = clearedApp.auditLog.find(
+      (e: { type: string }) => e.type === 'STAFF_DECISION_RECORDED',
+    );
+    expect(decisionAudit).toBeDefined();
+    expect(decisionAudit.actor).toBe('Adebayo Ogundipe');
+    expect(decisionAudit.detail.decision).toBe('cleared');
   });
 
   it('flags the application for review when names do not match', async () => {
