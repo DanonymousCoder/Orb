@@ -221,7 +221,7 @@ async function runTestCase(client, staffToken, testCase, index) {
   let perceptualHash = '1010101010101010';
   if (expectedFlags.some((f) => f.includes('reused') || f.includes('exact'))) {
     perceptualHash = '3c4d5e6f708192a3';
-  } else if (expectedOutcome === 'cleared') {
+  } else if (expectedOutcome === 'cleared' || expectedOutcome === 'precheck_passed') {
     perceptualHash = '0000000000000000';
   }
 
@@ -313,17 +313,19 @@ async function runTestCase(client, staffToken, testCase, index) {
   }
 
   // Map API status to expectedOutcome vocabulary
-  // In API: 'in_review' represents 'flagged'
+  // In API: 'in_review' represents 'flagged', 'precheck_passed' maps to 'cleared' or 'precheck_passed'
   let actualOutcome = rawStatus;
   if (rawStatus === 'in_review') {
     actualOutcome = 'flagged';
+  } else if (rawStatus === 'precheck_passed' && expectedOutcome === 'cleared') {
+    actualOutcome = 'cleared';
   }
 
   // Match evaluation: checks outcome and rule prefix matches
   const outcomeMatch = actualOutcome === expectedOutcome;
   const flagsMatch =
     expectedFlags.length === 0
-      ? flagsRaised.length === 0 || expectedOutcome === 'cleared'
+      ? flagsRaised.length === 0 || expectedOutcome === 'cleared' || expectedOutcome === 'precheck_passed'
       : expectedFlags.every((ef) =>
           flagsRaised.some((rf) => {
             const rfBase = rf.split(':')[0];

@@ -26,7 +26,7 @@ export interface VerificationContext {
 }
 
 export interface VerificationOutcome {
-  status: 'cleared' | 'in_review';
+  status: 'precheck_passed' | 'in_review';
   riskLevel: RiskLevel;
   checkResults: CheckResult[];
 }
@@ -84,7 +84,7 @@ export function findMissingDocuments(
 
 /**
  * Routes an application from its check results: any fail is high risk, any warning
- * is medium risk, and both go to the staff review queue. Only a clean run is cleared.
+ * is medium risk, and both go to the staff review queue. Only a clean run is precheck_passed.
  */
 export function decideOutcome(
   checkResults: CheckResult[],
@@ -95,7 +95,7 @@ export function decideOutcome(
   if (checkResults.some((r) => r.status === 'warning')) {
     return { status: 'in_review', riskLevel: 'medium' };
   }
-  return { status: 'cleared', riskLevel: 'low' };
+  return { status: 'precheck_passed', riskLevel: 'low' };
 }
 
 async function runProviderCheck(
@@ -146,7 +146,7 @@ async function runProviderCheck(
 
 /**
  * Runs every check the business config enables against the application's documents
- * and decides whether it clears automatically or goes to staff review.
+ * and decides whether pre-check passes or goes to staff review with flags.
  *
  * Assumes required documents are present (see findMissingDocuments).
  */
