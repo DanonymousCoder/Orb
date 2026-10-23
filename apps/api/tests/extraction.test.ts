@@ -82,6 +82,71 @@ describe('extractFields', () => {
     ).rejects.toBeInstanceOf(ExtractionError);
   });
 
+  it('retries when the model is busy and then reads the fields', async () => {
+    let calls = 0;
+    const client: VisionModelClient = {
+      models: {
+        async generateContent() {
+          calls += 1;
+          if (calls === 1) {
+            throw Object.assign(new Error('high demand'), { status: 503 });
+          }
+          return {
+            text: '{"fields":[{"name":"plate_number","value":"KJA-428AA","confidence":0.9}]}',
+          } as GenerateContentResponse;
+        },
+      },
+    };
+
+    const fields = await extractFields(Buffer.from('image-bytes'), 'vio_certificate', {
+      mode: 'live',
+      client,
+      retryDelayMs: 0,
+    });
+
+    expect(calls).toBe(2);
+    expect(fields).toEqual([{ name: 'plate_number', value: 'KJA-428AA', confidence: 0.9 }]);
+  });
+
+  it('gives up after the last attempt and does not retry client errors', async () => {
+    let busyCalls = 0;
+    const busy: VisionModelClient = {
+      models: {
+        async generateContent() {
+          busyCalls += 1;
+          throw Object.assign(new Error('high demand'), { status: 503 });
+        },
+      },
+    };
+    await expect(
+      extractFields(Buffer.from('image-bytes'), 'vio_certificate', {
+        mode: 'live',
+        client: busy,
+        maxAttempts: 3,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'provider' });
+    expect(busyCalls).toBe(3);
+
+    let badRequestCalls = 0;
+    const badRequest: VisionModelClient = {
+      models: {
+        async generateContent() {
+          badRequestCalls += 1;
+          throw Object.assign(new Error('model not found'), { status: 404 });
+        },
+      },
+    };
+    await expect(
+      extractFields(Buffer.from('image-bytes'), 'vio_certificate', {
+        mode: 'live',
+        client: badRequest,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toMatchObject({ code: 'provider' });
+    expect(badRequestCalls).toBe(1);
+  });
+
   it('reports a provider failure without forwarding the image', async () => {
     const client: VisionModelClient = {
       models: {

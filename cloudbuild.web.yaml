@@ -1,0 +1,24 @@
+# Builds the web image on Cloud Build and pushes it to Artifact Registry.
+# _API_ORIGIN is baked into the Next.js /api/* rewrites, so pass the API URL:
+#   gcloud builds submit --config cloudbuild.web.yaml --region europe-west1 \
+#     --substitutions=_API_ORIGIN=https://orb-api-....run.app
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - apps/web/Dockerfile
+      - --build-arg
+      - API_ORIGIN=${_API_ORIGIN}
+      - -t
+      - ${_IMAGE}:${_TAG}
+      - .
+images:
+  - '${_IMAGE}:${_TAG}'
+substitutions:
+  _IMAGE: europe-west1-docker.pkg.dev/${PROJECT_ID}/orb/web
+  _TAG: latest
+  _API_ORIGIN: ''
+options:
+  dynamicSubstitutions: true
+  logging: CLOUD_LOGGING_ONLY

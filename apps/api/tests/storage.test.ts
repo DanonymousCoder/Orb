@@ -30,6 +30,11 @@ describe('object storage', () => {
     expect(() => createObjectStorage()).toThrow(/STORAGE_BUCKET/);
   });
 
+  it('keeps bytes in memory in live mode when STORAGE_MODE=memory', () => {
+    const storage = createObjectStorage({ API_MODE: 'live', STORAGE_MODE: 'memory' });
+    expect(storage.mode).toBe('memory');
+  });
+
   it('uploads and downloads through the Cloud Storage JSON API', async () => {
     const calls: { url: string; method: string; authorization?: string; body?: string }[] = [];
     const stored = Buffer.from('jpeg-bytes');

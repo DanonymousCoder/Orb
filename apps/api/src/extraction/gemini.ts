@@ -5,7 +5,14 @@ import {
 } from '@google/genai';
 import type { DocumentType, ExtractedField } from '@orb/shared';
 
-const DEFAULT_MODEL = 'gemini-3.5-flash';
+// gemini-2.5-flash is closed to new API keys; 3.7/3.8-flash timed out under load in testing.
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_RETRY_DELAY_MS = 2_000;
+// Rate limits, overload ("high demand") and server errors are worth another try.
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+const RETRYABLE_MESSAGE = /high demand|temporar|resource exhausted|timeout|rate limit/i;
 
 const FIELD_HINTS: Record<DocumentType, string[]> = {
   drivers_licence: ['full_name', 'licence_number', 'date_of_birth', 'expiry_date', 'class'],
@@ -87,7 +94,17 @@ export function normalizeFieldName(rawName: string, documentType?: DocumentType)
     return GLOBAL_FIELD_ALIASES[lower];
   }
   if (documentType === 'hackney_permit' || documentType === 'vio_certificate') {
-    if (['pin', 'file_number', 'file_no', 'permit_no', 'certificate_number', 'certificate_no', 'roadworthiness_number'].includes(lower)) {
+    if (
+      [
+        'pin',
+        'file_number',
+        'file_no',
+        'permit_no',
+        'certificate_number',
+        'certificate_no',
+        'roadworthiness_number',
+      ].includes(lower)
+    ) {
       return 'permit_number';
     }
     if (['owner_name', 'owners_name', 'owner', 'holder_name'].includes(lower)) {
@@ -180,6 +197,12 @@ export interface ExtractFieldsOptions {
   apiKey?: string;
   model?: string;
   mimeType?: string;
+  /** Calls to make before giving up on a busy or slow model. Defaults to GEMINI_MAX_ATTEMPTS or 3. */
+  maxAttempts?: number;
+  /** Per-call limit in ms. Defaults to GEMINI_TIMEOUT_MS or 30000. */
+  timeoutMs?: number;
+  /** Base wait between attempts in ms, doubled each retry. */
+  retryDelayMs?: number;
 }
 
 let sharedClient: GoogleGenAI | undefined;
@@ -211,38 +234,6 @@ export async function extractFields(
   return extractWithGemini(imageBuffer, documentType, options);
 }
 
-async function callWithRetry(
-  client: VisionModelClient,
-  request: GenerateContentParameters,
-  maxAttempts = 4,
-): Promise<GenerateContentResponse> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await client.models.generateContent(request);
-    } catch (err: unknown) {
-      lastError = err;
-      const status = typeof err === 'object' && err !== null && 'status' in err ? (err as { status: unknown }).status : undefined;
-      const message = err instanceof Error ? err.message : String(err);
-      const isTransient =
-        status === 503 ||
-        status === 429 ||
-        /high demand|temporar|resource exhausted|timeout|rate limit|unavailable/i.test(message);
-
-      if (isTransient && attempt < maxAttempts) {
-        if (attempt >= 2 && request.model === 'gemini-3.5-flash') {
-          request.model = 'gemini-3.5-flash-lite';
-        }
-        const delayMs = attempt * 1500;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastError;
-}
-
 async function extractWithGemini(
   imageBuffer: Buffer,
   documentType: DocumentType,
@@ -257,14 +248,20 @@ async function extractWithGemini(
   }
 
   const client = options.client ?? getGeminiClient(apiKey);
-  const model = options.model ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+  let model = options.model ?? (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
   const mimeType = options.mimeType || 'image/jpeg';
   const hints = FIELD_HINTS[documentType];
   const specificGuidance = DOCUMENT_SPECIFIC_INSTRUCTIONS[documentType] ?? '';
+  const maxAttempts = Math.max(
+    1,
+    options.maxAttempts ?? (Number(process.env.GEMINI_MAX_ATTEMPTS) || DEFAULT_MAX_ATTEMPTS),
+  );
+  const timeoutMs =
+    options.timeoutMs ?? (Number(process.env.GEMINI_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS);
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
-  let response: GenerateContentResponse;
-  try {
-    response = await callWithRetry(client, {
+  const request = (): Promise<GenerateContentResponse> =>
+    client.models.generateContent({
       model,
       contents: [
         { inlineData: { mimeType, data: imageBuffer.toString('base64') } },
@@ -276,17 +273,33 @@ async function extractWithGemini(
             `Prefer these field names when they apply: ${hints.join(', ')}.`,
             'Dates must be YYYY-MM-DD. confidence is a number from 0 to 1.',
             'Return JSON {"fields":[{"name":"","value":"","confidence":0}]}.',
-          ].filter(Boolean).join(' '),
+          ]
+            .filter(Boolean)
+            .join(' '),
         },
       ],
       config: {
         temperature: 0,
         responseMimeType: 'application/json',
         responseJsonSchema: RESPONSE_SCHEMA,
+        abortSignal: AbortSignal.timeout(timeoutMs),
       },
     });
-  } catch {
-    throw new ExtractionError('provider', 'could not read, please retake');
+
+  let response: GenerateContentResponse | undefined;
+  for (let attempt = 1; !response; attempt++) {
+    try {
+      response = await request();
+    } catch (err) {
+      if (attempt >= maxAttempts || !isRetryable(err)) {
+        throw new ExtractionError('provider', 'could not read, please retake');
+      }
+      const status = isRecord(err) && typeof err.status === 'number' ? err.status : undefined;
+      if (status === 503 && model === 'gemini-3.5-flash') {
+        model = 'gemini-3.5-flash-lite';
+      }
+      await delay(retryDelayMs * 2 ** (attempt - 1));
+    }
   }
 
   const text = response.text?.trim();
@@ -294,6 +307,17 @@ async function extractWithGemini(
     throw new ExtractionError('invalid_response', 'could not read, please retake');
   }
   return parseModelFields(text, documentType);
+}
+
+function isRetryable(err: unknown): boolean {
+  if (!isRecord(err)) return false;
+  if (typeof err.status === 'number') return RETRYABLE_STATUSES.has(err.status);
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
+  return typeof err.message === 'string' && RETRYABLE_MESSAGE.test(err.message);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function parseModelFields(raw: string, documentType?: DocumentType): ExtractedField[] {

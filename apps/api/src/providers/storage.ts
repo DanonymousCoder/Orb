@@ -2,7 +2,8 @@
  * Document bytes live behind this interface.
  * Stub mode keeps them in memory. Live mode (API_MODE=live) writes to the
  * Cloud Storage bucket in STORAGE_BUCKET, using GCS_ACCESS_TOKEN when it is
- * set and the Cloud Run metadata server otherwise.
+ * set and the Cloud Run metadata server otherwise. STORAGE_MODE=memory keeps
+ * bytes in memory even in live mode, so live extraction runs without a bucket.
  */
 
 const METADATA_TOKEN_URL =
@@ -133,7 +134,7 @@ export function createObjectStorage(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
 ): ObjectStorage {
-  if (env.STORAGE_MODE === 'memory') {
+  if (env.STORAGE_MODE?.trim() === 'memory') {
     return new MemoryObjectStorage();
   }
   // If Cloud Storage is wired with a real non-placeholder bucket and not in test, default to GcsObjectStorage
