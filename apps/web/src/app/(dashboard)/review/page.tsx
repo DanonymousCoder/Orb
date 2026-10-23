@@ -123,9 +123,7 @@ function computePrecheckPassedPct(apps: Application[]): string {
   if (apps.length === 0) return '—';
   const precheckPassed = apps.filter((app) => {
     const hasPrecheckEvent = app.auditLog?.some(
-      (e) =>
-        e.type === 'APPLICATION_PRECHECK_PASSED' ||
-        e.type === 'APPLICATION_CLEARED_AUTOMATICALLY',
+      (e) => e.type === 'APPLICATION_PRECHECK_PASSED',
     );
     return app.status === 'precheck_passed' || hasPrecheckEvent;
   }).length;
@@ -214,7 +212,9 @@ export default function ApplicationReviewQueuePage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isStubMode, setIsStubMode] = useState(false);
-  const [activeTab, setActiveTab] = useState<'All' | 'Needs review' | 'Needs fix' | 'Cleared'>('All');
+  const [activeTab, setActiveTab] = useState<
+    'All' | 'Needs review' | 'Pre-check passed' | 'Needs fix' | 'Cleared'
+  >('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Create invite modal state
@@ -329,6 +329,9 @@ export default function ApplicationReviewQueuePage() {
           item.status === 'Needs review' ||
           item.status === 'Pre-check passed: ready to approve',
       ).length;
+  const precheckPassedCount = items.filter(
+    (item) => item.status === 'Pre-check passed: ready to approve',
+  ).length;
   const clearedCount = items.filter((item) => item.status === 'Cleared').length;
   const needsFixCount = items.filter((item) => item.status === 'Needs fix').length;
 
@@ -358,6 +361,8 @@ export default function ApplicationReviewQueuePage() {
           item.status !== 'Pre-check passed: ready to approve'
         )
           return false;
+      } else if (activeTab === 'Pre-check passed') {
+        if (item.status !== 'Pre-check passed: ready to approve') return false;
       } else if (activeTab === 'Needs fix') {
         if (item.status !== 'Needs fix') return false;
       } else if (activeTab === 'Cleared') {
@@ -523,6 +528,20 @@ export default function ApplicationReviewQueuePage() {
             >
               <span>Needs review</span>
               <span className="text-[11px] font-semibold">{waitingCount}</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('Pre-check passed')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                activeTab === 'Pre-check passed'
+                  ? 'bg-[#EDF6F4] text-[#075E57]'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              <span>Pre-check passed</span>
+              {precheckPassedCount > 0 && (
+                <span className="text-[11px] font-semibold">{precheckPassedCount}</span>
+              )}
             </button>
 
             <button
