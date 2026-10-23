@@ -214,7 +214,7 @@ export async function extractFields(
 async function callWithRetry(
   client: VisionModelClient,
   request: GenerateContentParameters,
-  maxAttempts = 3,
+  maxAttempts = 4,
 ): Promise<GenerateContentResponse> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -227,10 +227,13 @@ async function callWithRetry(
       const isTransient =
         status === 503 ||
         status === 429 ||
-        /high demand|temporar|resource exhausted|timeout|rate limit/i.test(message);
+        /high demand|temporar|resource exhausted|timeout|rate limit|unavailable/i.test(message);
 
       if (isTransient && attempt < maxAttempts) {
-        const delayMs = attempt * 1200;
+        if (attempt >= 2 && request.model === 'gemini-3.5-flash') {
+          request.model = 'gemini-3.5-flash-lite';
+        }
+        const delayMs = attempt * 1500;
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         continue;
       }
