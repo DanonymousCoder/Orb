@@ -204,6 +204,13 @@ export default function ApplicationReviewQueuePage() {
     fullName: string;
   } | null>(null);
   const [hasCopiedLink, setHasCopiedLink] = useState(false);
+  const [currentDateStr, setCurrentDateStr] = useState('');
+
+  useEffect(() => {
+    setCurrentDateStr(
+      new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · WAT'
+    );
+  }, []);
 
   const loadLiveApplications = useCallback(async () => {
     setIsLoading(true);
@@ -381,7 +388,7 @@ export default function ApplicationReviewQueuePage() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 mr-1">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span>20 Oct 2026 · WAT</span>
+            <span>{currentDateStr || 'WAT'}</span>
           </div>
 
           <button

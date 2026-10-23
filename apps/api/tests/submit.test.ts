@@ -70,9 +70,8 @@ const HASHES = {
 describe('POST /applications/:id/submit', () => {
   it('clears an application whose documents pass every check', async () => {
     const created = await createApplication();
-    await attach(created.token, 'drivers_licence', HASHES.cleared[0]);
-    await attach(created.token, 'hackney_permit', HASHES.cleared[1]);
-    await attach(created.token, 'vio_certificate', HASHES.cleared[2]);
+    await attach(created.token, 'hackney_permit', HASHES.cleared[0]);
+    await attach(created.token, 'vio_certificate', HASHES.cleared[1]);
 
     const response = await submit(created.token);
 
@@ -85,7 +84,6 @@ describe('POST /applications/:id/submit', () => {
       'APPLICATION_CREATED',
       'DOCUMENT_ATTACHED',
       'DOCUMENT_ATTACHED',
-      'DOCUMENT_ATTACHED',
       'APPLICATION_SUBMITTED',
       'APPLICATION_CLEARED_AUTOMATICALLY',
     ]);
@@ -94,9 +92,8 @@ describe('POST /applications/:id/submit', () => {
   it('flags the application for review when names do not match', async () => {
     // Stub extraction always reads "Adaeze Okafor" off the documents
     const created = await createApplication({ fullName: 'Musa Bello' });
-    await attach(created.token, 'drivers_licence', HASHES.nameMismatch[0]);
-    await attach(created.token, 'hackney_permit', HASHES.nameMismatch[1]);
-    await attach(created.token, 'vio_certificate', HASHES.nameMismatch[2]);
+    await attach(created.token, 'hackney_permit', HASHES.nameMismatch[0]);
+    await attach(created.token, 'vio_certificate', HASHES.nameMismatch[1]);
 
     const { application } = (await submit(created.token)).json();
 
@@ -109,12 +106,10 @@ describe('POST /applications/:id/submit', () => {
     );
   });
 
-  it('flags a receipt image already submitted on another application', async () => {
+  it('flags a document image already submitted on another application', async () => {
     const created = await createApplication();
-    await attach(created.token, 'drivers_licence', HASHES.reused[0]);
-    await attach(created.token, 'hackney_permit', HASHES.reused[1]);
-    await attach(created.token, 'vio_certificate', '1111222233334444');
-    await attach(created.token, 'receipt', '3c4d5e6f708192a3'); // fixture app-001's receipt
+    await attach(created.token, 'hackney_permit', HASHES.reused[0]);
+    await attach(created.token, 'vio_certificate', '3c4d5e6f708192a3'); // fixture app-001's receipt hash
 
     const { application } = (await submit(created.token)).json();
 
@@ -127,12 +122,12 @@ describe('POST /applications/:id/submit', () => {
 
   it('rejects submission while required documents are missing', async () => {
     const created = await createApplication();
-    await attach(created.token, 'drivers_licence', HASHES.missing[0]);
+    await attach(created.token, 'hackney_permit', HASHES.missing[0]);
 
     const response = await submit(created.token);
 
     expect(response.statusCode).toBe(422);
-    expect(response.json().missingDocuments).toEqual(['hackney_permit', 'vio_certificate']);
+    expect(response.json().missingDocuments).toEqual(['vio_certificate']);
   });
 
   it('refuses to resubmit an application that already has an outcome', async () => {

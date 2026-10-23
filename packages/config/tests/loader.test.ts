@@ -6,10 +6,13 @@ describe('packages/config loader', () => {
   it('loads and validates wheelers configuration successfully', () => {
     const config = loadBusinessConfig('wheelers');
     expect(config.id).toBe('wheelers');
-    expect(config.rules.checkInsurance).toBe(true);
+    expect(config.rules.checkInsurance).toBe(false);
+    expect(config.rules.checkProvider).toBe(false);
     expect(config.rules.expiryWarningWindowDays).toBe(30);
-    expect(config.requiredDocuments.map((d) => d.type)).toContain('drivers_licence');
-    expect(config.requiredDocuments.map((d) => d.type)).toContain('receipt');
+    expect(config.requiredDocuments.map((d) => d.type)).toEqual([
+      'hackney_permit',
+      'vio_certificate',
+    ]);
   });
 
   it('loads and validates bux configuration successfully', () => {

@@ -29,7 +29,9 @@ export const buxConfig: BusinessConfig = {
     checkPlateConsistency: true,
     checkExpiry: true,
     checkInsurance: false,
+    checkProvider: true,
     detectReusedImage: true,
     maxPerceptualHammingDistance: 5,
+    minConfidenceThreshold: 0.7,
   },
 };

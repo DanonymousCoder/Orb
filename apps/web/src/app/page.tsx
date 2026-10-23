@@ -27,17 +27,10 @@ export default function HomePage() {
             </Link>
             <Link
               href="/review"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-slate-100 text-slate-700 transition-colors"
-            >
-              <Users className="w-4 h-4 text-slate-500" />
-              <span>Review Queue</span>
-            </Link>
-            <Link
-              href="/apply/tok_adaeze_okafor_001"
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#075E57] text-white hover:bg-[#054843] transition-colors"
             >
-              <FileText className="w-4 h-4" />
-              <span>Applicant Flow</span>
+              <Users className="w-4 h-4" />
+              <span>Review Queue</span>
             </Link>
           </nav>
         </div>
@@ -116,9 +109,9 @@ export default function HomePage() {
               </div>
             </div>
             <div className="pt-2">
-              <Link href="/apply/tok_adaeze_okafor_001">
+              <Link href="/review">
                 <Button variant="outline" size="sm" rightIcon={<ArrowRight className="w-4 h-4" />}>
-                  Test Flow
+                  Create Invite
                 </Button>
               </Link>
             </div>

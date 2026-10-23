@@ -179,7 +179,14 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // POST /admin/reset-data - wipes all applications, documents and audit events in current storage
-  fastify.post('/admin/reset-data', async (_req, reply) => {
+  fastify.post('/admin/reset-data', async (req, reply) => {
+    if (process.env.ENABLE_RESET !== 'true') {
+      return reply.notFound();
+    }
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.notFound();
+    }
     const result = await resetData();
     return reply.status(200).send({
       success: true,
@@ -232,6 +239,37 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     return app;
+  });
+
+  // GET /applications/:id/documents/:docId/file - stream document image (staff session required)
+  fastify.get<{
+    Params: { id: string; docId: string };
+  }>('/applications/:id/documents/:docId/file', async (req, reply) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required to view document file');
+    }
+
+    const app = findApplication(req.params.id);
+    if (!app) {
+      return reply.notFound(`Application "${req.params.id}" not found`);
+    }
+
+    const doc = app.documents.find((d) => d.id === req.params.docId);
+    if (!doc) {
+      return reply.notFound(`Document "${req.params.docId}" not found`);
+    }
+
+    try {
+      const buffer = await storage.get(doc.storagePath);
+      reply.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      reply.header('Pragma', 'no-cache');
+      reply.header('Expires', '0');
+      reply.type(doc.mimeType || 'image/jpeg');
+      return reply.send(buffer);
+    } catch {
+      return reply.notFound('Document image file not available in storage');
+    }
   });
 
   // POST /applications - create a new draft application (staff-only route)

@@ -11,8 +11,8 @@ import {
 
 const REFERENCE_DATE = new Date('2026-10-20T12:00:00.000Z');
 
-function field(name: string, value: string): ExtractedField {
-  return { name, value, confidence: 0.95 };
+function field(name: string, value: string, confidence: number = 0.95): ExtractedField {
+  return { name, value, confidence };
 }
 
 function doc(
@@ -59,7 +59,7 @@ function papers(overrides: Partial<Record<string, string>> = {}) {
   );
 }
 
-function insurance(overrides: Partial<Record<string, string>> = {}) {
+function _insurance(overrides: Partial<Record<string, string>> = {}) {
   return doc(
     'doc-ins',
     'receipt',
@@ -70,6 +70,34 @@ function insurance(overrides: Partial<Record<string, string>> = {}) {
       field('expiry_date', overrides.expiry_date ?? '2027-06-30'),
     ],
     'cccccccccccccccc',
+  );
+}
+
+function hackney(overrides: Partial<Record<string, string>> = {}, id = 'doc-hkn') {
+  return doc(
+    id,
+    'hackney_permit',
+    [
+      field('permit_number', overrides.permit_number ?? 'HKN-LAG-2026-88'),
+      field('plate_number', overrides.plate_number ?? 'KJA-428AA'),
+      field('issued_to', overrides.issued_to ?? 'Adaeze Okafor'),
+      field('expiry_date', overrides.expiry_date ?? '2027-11-01'),
+    ],
+    '1111111111111111',
+  );
+}
+
+function vio(overrides: Partial<Record<string, string>> = {}, id = 'doc-vio') {
+  return doc(
+    id,
+    'vio_certificate',
+    [
+      field('permit_number', overrides.permit_number ?? 'VIO-LAG-2026-99'),
+      field('plate_number', overrides.plate_number ?? 'KJA-428AA'),
+      field('issued_to', overrides.issued_to ?? 'Adaeze Okafor'),
+      field('expiry_date', overrides.expiry_date ?? '2027-11-01'),
+    ],
+    '2222222222222222',
   );
 }
 
@@ -163,7 +191,7 @@ describe('decideOutcome', () => {
 
 describe('runVerification', () => {
   it('clears a consistent wheelers application', async () => {
-    const outcome = await runVerification(application([licence(), papers(), insurance()]), ctx());
+    const outcome = await runVerification(application([hackney(), vio()]), ctx());
 
     expect(outcome.checkResults.filter((r) => r.status !== 'pass')).toEqual([]);
     expect(outcome.status).toBe('cleared');
@@ -171,25 +199,16 @@ describe('runVerification', () => {
   });
 
   it('runs each configured check against the right documents', async () => {
-    const outcome = await runVerification(application([licence(), papers(), insurance()]), ctx());
+    const outcome = await runVerification(application([hackney(), vio()]), ctx());
     const ids = outcome.checkResults.map((r) => r.id);
 
-    expect(ids.filter((id) => id.startsWith('check-expiry'))).toHaveLength(3);
-    // Insurance has no name field configured
-    expect(ids.filter((id) => id.startsWith('check-name'))).toEqual([
-      'check-name-exact-pass:doc-lic',
-      'check-name-exact-pass:doc-veh',
-    ]);
-    // Licence has no plate field configured
+    expect(ids.filter((id) => id.startsWith('check-expiry'))).toHaveLength(2);
     expect(ids.filter((id) => id.startsWith('check-plate'))).toEqual([
-      'check-plate-match-pass:doc-veh',
-      'check-plate-match-pass:doc-ins',
+      'check-plate-match-pass:doc-hkn',
+      'check-plate-match-pass:doc-vio',
     ]);
-    expect(ids.filter((id) => id.startsWith('check-insurance'))).toEqual([
-      'check-insurance-pass:doc-ins',
-    ]);
-    expect(ids.filter((id) => id.startsWith('check-provider'))).toHaveLength(2);
-    expect(ids.filter((id) => id.startsWith('check-reused-image'))).toHaveLength(3);
+    expect(ids.filter((id) => id.startsWith('check-provider'))).toHaveLength(0);
+    expect(ids.filter((id) => id.startsWith('check-reused-image'))).toHaveLength(2);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -208,30 +227,41 @@ describe('runVerification', () => {
 
   it('fails an expired document', async () => {
     const outcome = await runVerification(
-      application([licence(), papers({ expiry_date: '2026-09-01' }), insurance()]),
+      application([hackney(), vio({ expiry_date: '2026-09-01' })]),
       ctx(),
     );
 
-    expect(outcome.checkResults.map((r) => r.id)).toContain('check-expiry-expired:doc-veh');
+    expect(outcome.checkResults.map((r) => r.id)).toContain('check-expiry-expired:doc-vio');
     expect(outcome.riskLevel).toBe('high');
   });
 
   it('fails when the vehicle owner name does not match the applicant', async () => {
     const outcome = await runVerification(
-      application([licence(), papers({ registered_owner: 'Olufemi Adeleke' }), insurance()]),
+      application([hackney({ issued_to: 'Olufemi Adeleke' }), vio()]),
       ctx(),
     );
 
-    const name = outcome.checkResults.find((r) => r.id === 'check-name-mismatch:doc-veh');
+    const name = outcome.checkResults.find((r) => r.id === 'check-name-mismatch:doc-hkn');
     expect(name?.status).toBe('fail');
     expect(outcome.status).toBe('in_review');
   });
 
   it('fails an insurance document that has no policy number', async () => {
+    const insuranceConfig: BusinessConfig = {
+      ...wheelers,
+      requiredDocuments: [
+        {
+          type: 'receipt',
+          label: 'Receipt',
+          description: '',
+          required: true,
+          fieldsToCheck: ['policy_number', 'plate_number', 'expiry_date'],
+        },
+      ],
+      rules: { ...wheelers.rules, checkInsurance: true },
+    };
     const outcome = await runVerification(
       application([
-        licence(),
-        papers(),
         doc(
           'doc-ins',
           'receipt',
@@ -243,7 +273,7 @@ describe('runVerification', () => {
           'dddddddddddddddd',
         ),
       ]),
-      ctx(),
+      ctx({ config: insuranceConfig }),
     );
 
     expect(outcome.checkResults.map((r) => r.id)).toContain(
@@ -254,25 +284,25 @@ describe('runVerification', () => {
 
   it('does not run the insurance check when the business disables it', async () => {
     const outcome = await runVerification(
-      application([licence(), papers()], { businessId: 'bux' }),
-      ctx({ config: bux }),
+      application([hackney(), vio()]),
+      ctx({ config: wheelers }),
     );
 
     expect(outcome.checkResults.some((r) => r.id.startsWith('check-insurance'))).toBe(false);
   });
 
-  it('fails when the insurance plate does not match the declared plate', async () => {
+  it('fails when the plate does not match the declared plate', async () => {
     const outcome = await runVerification(
-      application([licence(), papers(), insurance({ plate_number: 'ABJ-310LK' })]),
+      application([hackney(), vio({ plate_number: 'ABJ-310LK' })]),
       ctx(),
     );
 
-    expect(outcome.checkResults.map((r) => r.id)).toContain('check-plate-mismatch:doc-ins');
+    expect(outcome.checkResults.map((r) => r.id)).toContain('check-plate-mismatch:doc-vio');
     expect(outcome.riskLevel).toBe('high');
   });
 
   it('compares plates across documents when no plate was declared', async () => {
-    const app = application([licence(), papers(), insurance({ plate_number: 'ABJ-310LK' })]);
+    const app = application([hackney({ plate_number: 'KJA-428AA' }), vio({ plate_number: 'ABJ-310LK' })]);
     app.applicant.vehiclePlateNumber = undefined;
 
     const outcome = await runVerification(app, ctx());
@@ -280,24 +310,24 @@ describe('runVerification', () => {
       .map((r) => r.id)
       .filter((id) => id.startsWith('check-plate'));
 
-    expect(plateIds).toEqual(['check-plate-mismatch:doc-ins']);
+    expect(plateIds).toEqual(['check-plate-mismatch:doc-vio']);
   });
 
   it('fails a document whose image was seen on another application', async () => {
-    const outcome = await runVerification(application([licence(), papers(), insurance()]), {
+    const outcome = await runVerification(application([hackney(), vio()]), {
       ...ctx(),
-      priorHashes: [{ hash: 'cccccccccccccccc', applicationId: 'app-other' }],
+      priorHashes: [{ hash: '2222222222222222', applicationId: 'app-other' }],
     });
 
-    const reuse = outcome.checkResults.find((r) => r.id === 'check-reused-image-exact:doc-ins');
+    const reuse = outcome.checkResults.find((r) => r.id === 'check-reused-image-exact:doc-vio');
     expect(reuse?.status).toBe('fail');
     expect(outcome.riskLevel).toBe('high');
   });
 
   it('fails when the registry reports the licence suspended', async () => {
     const outcome = await runVerification(
-      application([licence(), papers(), insurance()]),
-      ctx({ kycProvider: providerReturning({ status: 'suspended' }) }),
+      application([licence(), papers()], { businessId: 'bux' }),
+      ctx({ config: bux, kycProvider: providerReturning({ status: 'suspended' }) }),
     );
 
     expect(outcome.checkResults.map((r) => r.id)).toContain('check-provider-suspended:doc-lic');
@@ -305,8 +335,8 @@ describe('runVerification', () => {
 
   it('sends the application to review when the registry is unreachable', async () => {
     const outcome = await runVerification(
-      application([licence(), papers(), insurance()]),
-      ctx({ kycProvider: providerReturning(new Error('timeout')) }),
+      application([licence(), papers()], { businessId: 'bux' }),
+      ctx({ config: bux, kycProvider: providerReturning(new Error('timeout')) }),
     );
 
     const unavailable = outcome.checkResults.filter((r) =>
@@ -323,7 +353,7 @@ describe('runVerification', () => {
       rules: { ...wheelers.rules, checkExpiry: false, detectReusedImage: false },
     };
     const outcome = await runVerification(
-      application([licence({ expiry_date: '2020-01-01' }), papers(), insurance()]),
+      application([hackney({ expiry_date: '2020-01-01' }), vio()]),
       ctx({ config }),
     );
     const ids = outcome.checkResults.map((r) => r.id);
@@ -336,17 +366,66 @@ describe('runVerification', () => {
   it('evaluates the latest upload when a document type was re-uploaded', async () => {
     const outcome = await runVerification(
       application([
-        licence({ expiry_date: '2026-09-01' }, 'doc-lic-old'),
-        licence({}, 'doc-lic-new'),
-        papers(),
-        insurance(),
+        hackney(),
+        vio({ expiry_date: '2026-09-01' }, 'doc-vio-old'),
+        vio({}, 'doc-vio-new'),
       ]),
       ctx(),
     );
     const ids = outcome.checkResults.map((r) => r.id);
 
-    expect(ids.some((id) => id.endsWith(':doc-lic-old'))).toBe(false);
-    expect(ids).toContain('check-expiry-pass:doc-lic-new');
+    expect(ids.some((id) => id.endsWith(':doc-vio-old'))).toBe(false);
+    expect(ids).toContain('check-expiry-pass:doc-vio-new');
     expect(outcome.status).toBe('cleared');
+  });
+
+  it('routes to in_review with medium risk when a required field has confidence below threshold', async () => {
+    const outcome = await runVerification(
+      application([
+        hackney(),
+        doc(
+          'doc-vio',
+          'vio_certificate',
+          [
+            field('permit_number', 'VIO-LAG-2026-99'),
+            field('plate_number', 'KJA-428AA', 0.6), // below 0.7 threshold
+            field('issued_to', 'Adaeze Okafor'),
+            field('expiry_date', '2027-11-01'),
+          ],
+        ),
+      ]),
+      ctx(),
+    );
+
+    expect(outcome.status).toBe('in_review');
+    expect(outcome.riskLevel).toBe('medium');
+    const confidenceWarning = outcome.checkResults.find((r) => r.id.startsWith('check-confidence-low'));
+    expect(confidenceWarning).toBeDefined();
+    expect(confidenceWarning?.status).toBe('warning');
+  });
+
+  it('routes to in_review with a warning when a required field is unreadable or empty', async () => {
+    const outcome = await runVerification(
+      application([
+        hackney(),
+        doc(
+          'doc-vio',
+          'vio_certificate',
+          [
+            field('permit_number', 'VIO-LAG-2026-99'),
+            field('plate_number', '[unreadable]'),
+            field('issued_to', 'Adaeze Okafor'),
+            field('expiry_date', '2027-11-01'),
+          ],
+        ),
+      ]),
+      ctx(),
+    );
+
+    expect(outcome.status).toBe('in_review');
+    expect(outcome.riskLevel).toBe('medium');
+    const missingWarning = outcome.checkResults.find((r) => r.id.startsWith('check-confidence-missing'));
+    expect(missingWarning).toBeDefined();
+    expect(missingWarning?.status).toBe('warning');
   });
 });

@@ -6,6 +6,7 @@
   "packageManager": "pnpm@12.14.0",
   "scripts": {
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "demo": "pnpm build && pnpm --parallel --filter \"./apps/*\" start",
     "build": "pnpm -r run build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
