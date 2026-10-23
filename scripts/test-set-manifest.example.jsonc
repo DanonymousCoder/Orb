@@ -1,0 +1,45 @@
+// Example manifest for scripts/run-test-set.
+// Copy to sample-docs/manifest.json (gitignored, like every file in sample-docs/) and
+// replace the example with your own cases. Whole-line // comments are allowed.
+//
+// Each case:
+//   file                  path from the repo root to the document photo for this case
+//   documentType          hackney_permit | vio_certificate (Wheelers' required documents)
+//   applicantName         name the application is created with (checked against the documents)
+//   plateNumber           declared plate (checked against the documents)
+//   realness              real (photo of a genuine document) | synthetic (made on a computer)
+//                         | random (not a document at all)
+//   expectedOutcome       precheck_passed (cleared automatically) | flagged (sent to staff review)
+//                         | needs_fix (rejected as unreadable, applicant asked to retake)
+//   expectedFlags         check ids you expect to fire, e.g. check-expiry-expired, check-name-mismatch,
+//                         check-plate-mismatch, check-confidence-low, check-reused-image-exact. [] if none.
+//   expectedFields        what is printed on the document, per field. Compared ignoring case, spaces
+//                         and hyphens; dates as YYYY-MM-DD (write them that way here).
+//   intentionalDuplicate  optional. true when this file is deliberately the same bytes as an earlier
+//                         case (the reuse test). Otherwise byte-identical files stop the run.
+//   supportingFiles       optional. The other required document for this case, by type. Defaults to
+//                         sample-docs/supporting/<type>.jpg. Its name and plate should match this case.
+//
+// Never commit real documents or put real ID numbers in this example file.
+[
+  // EXAMPLE ENTRY: a computer-made VIO certificate that should clear automatically.
+  {
+    "file": "sample-docs/example-vio-synthetic.jpg",
+    "documentType": "vio_certificate",
+    "applicantName": "Chinedu Balogun",
+    "plateNumber": "KJA-428AA",
+    "realness": "synthetic",
+    "expectedOutcome": "precheck_passed",
+    "expectedFlags": [],
+    "expectedFields": {
+      "permit_number": "VIO-LAG-2026-04417",
+      "plate_number": "KJA-428AA",
+      "issued_to": "Chinedu Balogun",
+      "expiry_date": "2027-03-01"
+    },
+    "intentionalDuplicate": false,
+    "supportingFiles": {
+      "hackney_permit": "sample-docs/supporting/hackney_permit.jpg"
+    }
+  }
+]

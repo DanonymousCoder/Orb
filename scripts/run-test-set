@@ -3,24 +3,40 @@
 /**
  * scripts/run-test-set
  *
- * Runs a batch verification test set defined in a manifest file (sample-docs/manifest.json).
- * For each test case:
- *   1. Creates an application through the API as a signed-in staff user.
- *   2. Uploads the test document as an applicant.
- *   3. Submits the application for automated verification.
- *   4. Records actual outcome, flags raised, and elapsed time.
- *   5. Outputs an ASCII results table and saves results.json and results.md.
+ * Runs the document test set in sample-docs/manifest.json against the Orb API and
+ * reports honest evidence: real outcomes, per-field extraction accuracy and timings.
+ * Format: scripts/test-set-manifest.example.jsonc.
  *
- * Privacy / Security Requirement:
- *   NEVER log document contents, raw base64 payloads, or real ID numbers (NIN, BVN, licence numbers).
+ * For each case:
+ *   1. Creates a Wheelers application as staff with the case's applicantName and plateNumber.
+ *   2. Uploads the case document exactly as the web app does and times it. The web app sends
+ *      no perceptual hash, so neither does this script: it never picks a hash to steer a result.
+ *   3. Uploads the other required documents from supportingFiles or sample-docs/supporting/.
+ *   4. Submits and records the real outcome and every check that did not pass.
+ *   5. Compares each extracted field with expectedFields.
+ *
+ * Outcomes: precheck_passed (API status "cleared"), flagged ("in_review"), needs_fix (the upload
+ * was rejected as unreadable, so the applicant is asked to retake). The script never records a
+ * reviewer decision.
+ *
+ * Privacy: never logs or saves document contents, base64 data or field values (ID numbers,
+ * plates, names). Reports carry field names, correct/incorrect and confidence only.
+ *
+ * Usage: scripts/run-test-set [manifest]        (default: sample-docs/manifest.json)
+ *   API_URL         API to test (default http://localhost:3001). When nothing answers there,
+ *                   an in-process API is built from apps/api/dist using this shell's env.
+ *   SESSION_SECRET  must match the API's, to sign the staff token.
  */
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { pathToFileURL } from 'node:url';
 
-const envPath = path.resolve(process.cwd(), '.env');
+const ROOT = process.cwd();
+
+const envPath = path.resolve(ROOT, '.env');
 if (fs.existsSync(envPath)) {
   const lines = fs.readFileSync(envPath, 'utf8').split('\n');
   for (const line of lines) {
@@ -39,7 +55,21 @@ if (fs.existsSync(envPath)) {
 
 const DEFAULT_SECRET = 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
 const SESSION_SECRET = process.env.SESSION_SECRET || DEFAULT_SECRET;
+const BUSINESS_ID = 'wheelers';
+const SUPPORTING_DIR = 'sample-docs/supporting';
+const STUB_WARNING = 'STUB MODE: results do not reflect real extraction.';
 
+const REALNESS = ['real', 'synthetic', 'random'];
+const OUTCOMES = ['precheck_passed', 'flagged', 'needs_fix'];
+const STATUS_TO_OUTCOME = { cleared: 'precheck_passed', in_review: 'flagged', needs_fix: 'needs_fix' };
+const MIME_TYPES = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+};
+const RATE_LIMIT_RETRIES = 2;
 
 /**
  * Generates an HMAC-SHA256 signed session token for staff requests.
@@ -58,14 +88,14 @@ function generateStaffToken(secret = SESSION_SECRET) {
 
 /**
  * Creates an API caller that either communicates with a running server via HTTP
- * or falls back seamlessly to an in-process Fastify instance.
+ * or falls back to an in-process Fastify instance.
  */
 async function initializeApiClient() {
   const targetUrl = (process.env.API_URL || process.env.API_ORIGIN || 'http://localhost:3001').replace(/\/+$/, '');
   let isHttpReachable = false;
 
   try {
-    const probe = await fetch(`${targetUrl}/health`, { signal: AbortSignal.timeout(1000) });
+    const probe = await fetch(`${targetUrl}/health`, { signal: AbortSignal.timeout(3000) });
     if (probe.ok) {
       isHttpReachable = true;
     }
@@ -76,11 +106,12 @@ async function initializeApiClient() {
   if (isHttpReachable) {
     return {
       mode: 'http',
+      target: targetUrl,
       async request({ method, path, headers = {}, body }) {
         const res = await fetch(`${targetUrl}${path}`, {
           method,
           headers: {
-            'Content-Type': 'application/json',
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
             ...headers,
           },
           body: body ? JSON.stringify(body) : undefined,
@@ -92,7 +123,11 @@ async function initializeApiClient() {
         } catch {
           json = { raw: text };
         }
-        return { statusCode: res.status, json: () => json, body: text };
+        return {
+          statusCode: res.status,
+          retryAfter: res.headers.get('retry-after'),
+          json: () => json,
+        };
       },
       close: async () => {},
     };
@@ -103,27 +138,31 @@ async function initializeApiClient() {
   if (!fs.existsSync(appPath)) {
     throw new Error(
       `Fastify API build not found at ${appPath} and no live API reachable at ${targetUrl}.\n` +
-      'Please run "pnpm run build" or start the API with "pnpm run dev".',
+        'Please run "pnpm run build" or start the API with "pnpm run dev".',
     );
   }
 
-  const { buildApp } = await import(appPath);
+  // Keep the in-process API's request logs out of the report output.
+  process.env.LOG_LEVEL ??= 'warn';
+  const { buildApp } = await import(pathToFileURL(appPath).href);
   const app = buildApp();
   await app.ready();
 
   return {
     mode: 'in-process',
+    target: 'in-process (apps/api/dist)',
     async request({ method, path, headers = {}, body }) {
-      const res = await app.inject({
-        method,
-        url: path,
-        headers,
-        payload: body,
-      });
+      const res = await app.inject({ method, url: path, headers, payload: body });
+      let json;
+      try {
+        json = res.json();
+      } catch {
+        json = { raw: res.body };
+      }
       return {
         statusCode: res.statusCode,
-        json: () => res.json(),
-        body: res.body,
+        retryAfter: res.headers['retry-after'],
+        json: () => json,
       };
     },
     close: async () => {
@@ -133,374 +172,645 @@ async function initializeApiClient() {
 }
 
 /**
- * Loads and validates manifest test cases.
+ * Sends a request, waiting out rate limits. Returns the wait so timings can exclude it.
+ */
+async function callApi(client, options) {
+  let waitedMs = 0;
+  for (let attempt = 0; ; attempt++) {
+    const res = await client.request(options);
+    if (res.statusCode !== 429 || attempt >= RATE_LIMIT_RETRIES) {
+      return { res, waitedMs };
+    }
+    const seconds = Number(res.retryAfter) || 61;
+    console.log(`\n    rate limited on ${options.method} ${options.path.split('/').slice(0, 2).join('/')}; waiting ${seconds}s`);
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    waitedMs += seconds * 1000;
+  }
+}
+
+async function loadRequiredTypes(businessId) {
+  const configPath = path.resolve(import.meta.dirname, '../packages/config/dist/index.js');
+  if (!fs.existsSync(configPath)) {
+    throw new Error(`Business config build not found at ${configPath}. Run "pnpm run build" first.`);
+  }
+  const { loadBusinessConfig } = await import(pathToFileURL(configPath).href);
+  return loadBusinessConfig(businessId)
+    .requiredDocuments.filter((d) => d.required)
+    .map((d) => d.type);
+}
+
+/**
+ * Loads and validates manifest test cases. Whole-line // comments are allowed.
  */
 function loadManifest(manifestPath) {
   if (!fs.existsSync(manifestPath)) {
-    const examplePath = `${manifestPath}.example`;
-    if (fs.existsSync(examplePath)) {
-      console.log(`[Notice] ${manifestPath} not found. Loading ${examplePath} template.`);
-      manifestPath = examplePath;
-    } else {
-      throw new Error(`Manifest file not found: ${manifestPath}`);
-    }
+    throw new Error(
+      `Manifest file not found: ${manifestPath}\n` +
+        'Copy scripts/test-set-manifest.example.jsonc to sample-docs/manifest.json and describe your cases.',
+    );
   }
 
-  const content = fs.readFileSync(manifestPath, 'utf8');
+  const content = fs
+    .readFileSync(manifestPath, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith('//'))
+    .join('\n');
   const parsed = JSON.parse(content);
-  if (!Array.isArray(parsed)) {
-    throw new Error(`Manifest at ${manifestPath} must contain a JSON array of test cases.`);
+  const cases = Array.isArray(parsed) ? parsed : parsed?.cases;
+  if (!Array.isArray(cases) || cases.length === 0) {
+    throw new Error(`Manifest at ${manifestPath} must be a non-empty JSON array of test cases.`);
   }
 
-  return parsed;
+  const problems = [];
+  cases.forEach((c, i) => {
+    const where = `case ${i + 1}`;
+    const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+    if (!c || typeof c !== 'object') {
+      problems.push(`${where}: must be an object`);
+      return;
+    }
+    for (const key of ['file', 'documentType', 'applicantName', 'plateNumber']) {
+      if (!isText(c[key])) problems.push(`${where}: "${key}" is required`);
+    }
+    if (isText(c.file) && /placeholder/i.test(c.file)) {
+      problems.push(`${where}: "${c.file}" is a placeholder; point it at a real file or delete the case`);
+    }
+    if (isText(c.applicantName) && /^\[.*\]$/.test(c.applicantName.trim())) {
+      problems.push(`${where}: applicantName is a placeholder`);
+    }
+    if (!REALNESS.includes(c.realness)) {
+      problems.push(`${where}: "realness" must be one of ${REALNESS.join(' | ')}`);
+    }
+    if (!OUTCOMES.includes(c.expectedOutcome)) {
+      problems.push(`${where}: "expectedOutcome" must be one of ${OUTCOMES.join(' | ')}`);
+    }
+    if (!Array.isArray(c.expectedFlags) || !c.expectedFlags.every(isText)) {
+      problems.push(`${where}: "expectedFlags" must be an array of check ids (can be empty)`);
+    }
+    if (
+      !c.expectedFields ||
+      typeof c.expectedFields !== 'object' ||
+      Array.isArray(c.expectedFields) ||
+      !Object.values(c.expectedFields).every(isText)
+    ) {
+      problems.push(`${where}: "expectedFields" must map field names to expected text values`);
+    }
+    if (c.intentionalDuplicate !== undefined && typeof c.intentionalDuplicate !== 'boolean') {
+      problems.push(`${where}: "intentionalDuplicate" must be true or false`);
+    }
+    if (
+      c.supportingFiles !== undefined &&
+      (typeof c.supportingFiles !== 'object' || !Object.values(c.supportingFiles).every(isText))
+    ) {
+      problems.push(`${where}: "supportingFiles" must map document types to file paths`);
+    }
+  });
+  if (problems.length > 0) {
+    throw new Error(`Manifest at ${manifestPath} is invalid:\n  - ${problems.join('\n  - ')}`);
+  }
+
+  return cases;
+}
+
+/**
+ * Stops the run when two cases point at byte-identical files, unless the later one says so.
+ */
+function assertNoAccidentalDuplicates(cases) {
+  const firstSeen = new Map();
+  const problems = [];
+  cases.forEach((c, i) => {
+    const filePath = path.resolve(ROOT, c.file);
+    if (!fs.existsSync(filePath)) return;
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    const first = firstSeen.get(digest);
+    if (first === undefined) {
+      firstSeen.set(digest, i);
+    } else if (!c.intentionalDuplicate) {
+      problems.push(`case ${i + 1} (${c.file}) is byte-identical to case ${first + 1} (${cases[first].file})`);
+    }
+  });
+  if (problems.length > 0) {
+    throw new Error(
+      'DUPLICATE FILES IN TEST SET. Byte-identical files would make results look better than they are:\n' +
+        `  - ${problems.join('\n  - ')}\n` +
+        'Use a different file, or set "intentionalDuplicate": true on the later case if reuse is the point of the test.',
+    );
+  }
+}
+
+function resolveSupportingFile(testCase, type) {
+  const explicit = testCase.supportingFiles?.[type];
+  if (explicit) {
+    const p = path.resolve(ROOT, explicit);
+    return fs.existsSync(p) ? p : undefined;
+  }
+  for (const ext of Object.keys(MIME_TYPES)) {
+    const p = path.resolve(ROOT, SUPPORTING_DIR, `${type}${ext}`);
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function mimeTypeFor(filePath) {
+  return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+}
+
+function uploadBody(type, filePath) {
+  // Same body the web app sends: no perceptualHash.
+  return {
+    type,
+    fileName: path.basename(filePath),
+    mimeType: mimeTypeFor(filePath),
+    contentBase64: fs.readFileSync(filePath).toString('base64'),
+  };
+}
+
+const MONTHS = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function toIsoDate(year, month, day) {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** Reads the date formats seen on Nigerian documents. Numeric dates are day first. */
+function normaliseDate(value) {
+  const s = value.trim().replace(/\s+/g, ' ');
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) return toIsoDate(m[1], m[2], m[3]);
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (m) return toIsoDate(m[3], m[2], m[1]);
+  m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[ \-/.,]+([a-z]{3,9})\.?[ \-/.,]+(\d{4})$/i);
+  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) {
+    return toIsoDate(m[3], MONTHS[m[2].slice(0, 3).toLowerCase()], m[1]);
+  }
+  m = s.match(/^([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})$/i);
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) {
+    return toIsoDate(m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], m[2]);
+  }
+  return null;
+}
+
+/** Ignores case, spaces and hyphens; dates compare as YYYY-MM-DD. */
+function normaliseValue(value) {
+  return normaliseDate(value) ?? value.toLowerCase().replace(/[\s-]+/g, '');
+}
+
+/** Per expected field: correct, incorrect or missing, plus the model's confidence. Never the values. */
+function compareFields(expectedFields, extractedFields) {
+  return Object.entries(expectedFields).map(([name, expected]) => {
+    const found = extractedFields.find((f) => f.name === name);
+    if (!found) {
+      return { name, result: 'missing', confidence: null };
+    }
+    const correct = normaliseValue(String(found.value)) === normaliseValue(String(expected));
+    return { name, result: correct ? 'correct' : 'incorrect', confidence: found.confidence };
+  });
+}
+
+/** Check ids carry a ":<document id>" scope; expected flags name the check itself. */
+function baseCheckId(id) {
+  return id.split(':')[0];
 }
 
 /**
  * Executes a single test case from the manifest.
  */
-async function runTestCase(client, staffToken, testCase, index) {
-  const startTime = performance.now();
-  const { file, documentType, applicantName, expectedOutcome, expectedFlags = [] } = testCase;
+async function runTestCase(client, staffToken, testCase, index, requiredTypes) {
+  const expectedFlags = testCase.expectedFlags;
+  const result = {
+    index: index + 1,
+    file: testCase.file,
+    documentType: testCase.documentType,
+    realness: testCase.realness,
+    intentionalDuplicate: Boolean(testCase.intentionalDuplicate),
+    expectedOutcome: testCase.expectedOutcome,
+    actualOutcome: 'not_run',
+    ran: false,
+    expectedFlags,
+    flagsRaised: [],
+    missingFlags: [],
+    unexpectedFlags: [],
+    fields: [],
+    seconds: null,
+    match: false,
+    notes: [],
+  };
+  const fail = (outcome, note) => {
+    result.actualOutcome = outcome;
+    result.notes.push(note);
+    return result;
+  };
+
+  const filePath = path.resolve(ROOT, testCase.file);
+  if (!fs.existsSync(filePath)) {
+    return fail('not_run', `file not found: ${testCase.file}`);
+  }
+
+  const supporting = [];
+  for (const type of requiredTypes.filter((t) => t !== testCase.documentType)) {
+    const supportingPath = resolveSupportingFile(testCase, type);
+    if (!supportingPath) {
+      return fail('not_run', `no supporting ${type}: set supportingFiles.${type} or add ${SUPPORTING_DIR}/${type}.jpg`);
+    }
+    supporting.push({ type, filePath: supportingPath });
+  }
 
   // 1. Create application through API as signed-in staff user
-  const createRes = await client.request({
+  const created = await callApi(client, {
     method: 'POST',
     path: '/applications',
     headers: { authorization: `Bearer ${staffToken}` },
     body: {
-      businessId: 'wheelers',
-      fullName: applicantName,
+      businessId: BUSINESS_ID,
+      fullName: testCase.applicantName,
       phoneNumber: '+2348000000000',
-      vehiclePlateNumber: 'KJA-428AA',
+      vehiclePlateNumber: testCase.plateNumber,
     },
   });
-
-  if (createRes.statusCode !== 201) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: `error_${createRes.statusCode}`,
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Failed to create application: ${createRes.statusCode}`,
-    };
+  if (created.res.statusCode !== 201) {
+    return fail(`error_create_${created.res.statusCode}`, 'could not create the application');
   }
+  const token = created.res.json().token;
+  result.ran = true;
 
-  const createdApp = createRes.json();
-  const token = createdApp.token;
-  const appId = createdApp.id;
-
-  // 2. Read test document file from disk (placeholders must be replaced with real photos)
-  const resolvedFilePath = path.resolve(process.cwd(), file);
-  if (!fs.existsSync(resolvedFilePath)) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: 'placeholder_pending',
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Replace ${path.basename(file)} with a real document photo before running.`,
-    };
-  }
-  const fileBuffer = fs.readFileSync(resolvedFilePath);
-
-  // Perceptual hash handling:
-  // If test expects duplicate/reused flag, use fixture app-001's known duplicate hash '3c4d5e6f708192a3'
-  let perceptualHash = '1010101010101010';
-  if (expectedFlags.some((f) => f.includes('reused') || f.includes('exact'))) {
-    perceptualHash = '3c4d5e6f708192a3';
-  } else if (expectedOutcome === 'cleared') {
-    perceptualHash = '0000000000000000';
-  }
-
-  // 3. Upload test document as applicant
-  const uploadRes = await client.request({
+  // 2. Upload the case document and time it (rate-limit waits excluded)
+  const started = performance.now();
+  const upload = await callApi(client, {
     method: 'POST',
     path: `/applications/${token}/documents`,
-    body: {
-      type: documentType,
-      fileName: path.basename(file),
-      mimeType: 'image/jpeg',
-      contentBase64: fileBuffer.toString('base64'),
-      perceptualHash,
-    },
+    body: uploadBody(testCase.documentType, filePath),
   });
+  result.seconds = Number(((performance.now() - started - upload.waitedMs) / 1000).toFixed(1));
 
-  if (uploadRes.statusCode !== 200) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: `upload_error_${uploadRes.statusCode}`,
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Document upload failed: ${uploadRes.statusCode}`,
-    };
-  }
+  if (upload.res.statusCode === 422) {
+    // Unreadable: the applicant is told "could not read, please retake".
+    result.fields = compareFields(testCase.expectedFields, []);
+    result.actualOutcome = 'needs_fix';
+    result.notes.push('upload rejected as unreadable (applicant asked to retake)');
+  } else if (upload.res.statusCode !== 200) {
+    result.fields = compareFields(testCase.expectedFields, []);
+    return fail(`error_upload_${upload.res.statusCode}`, 'case document upload failed');
+  } else {
+    const extracted = upload.res.json().document?.extractedFields ?? [];
+    result.fields = compareFields(testCase.expectedFields, extracted);
 
-  // 4. Attach any remaining required documents for Wheelers (drivers_licence, hackney_permit, vio_certificate)
-  // so submission can proceed to automated verification rules evaluation.
-  const requiredTypes = ['drivers_licence', 'hackney_permit', 'vio_certificate'];
-  for (const reqType of requiredTypes) {
-    if (reqType !== documentType) {
-      const supportingFile = path.resolve(process.cwd(), `sample-docs/${reqType}.jpg`);
-      let supportingBuffer = fileBuffer;
-      if (fs.existsSync(supportingFile)) {
-        supportingBuffer = fs.readFileSync(supportingFile);
-      }
-      await client.request({
+    // 3. Upload the other required documents
+    for (const doc of supporting) {
+      const res = await callApi(client, {
         method: 'POST',
         path: `/applications/${token}/documents`,
-        body: {
-          type: reqType,
-          fileName: `supporting_${reqType}.jpg`,
-          mimeType: 'image/jpeg',
-          contentBase64: supportingBuffer.toString('base64'),
-          perceptualHash: `777777777777777${reqType.length}`,
-        },
+        body: uploadBody(doc.type, doc.filePath),
       });
-    }
-  }
-
-  // 5. Submit application for verification
-  const submitRes = await client.request({
-    method: 'POST',
-    path: `/applications/${token}/submit`,
-  });
-
-  const submitJson = submitRes.json();
-  const appAfterSubmit = submitJson.application || {};
-  const checkResults = appAfterSubmit.checkResults || [];
-
-  // Collect flags raised (checkResults that failed or warned)
-  const flagsRaised = checkResults
-    .filter((c) => c.status !== 'pass')
-    .map((c) => c.id);
-
-  let rawStatus = appAfterSubmit.status || 'unknown';
-
-  // Handle needs_fix decision if expected and application was flagged for review
-  if (expectedOutcome === 'needs_fix' && rawStatus === 'in_review') {
-    const decisionRes = await client.request({
-      method: 'POST',
-      path: `/applications/${appId}/decision`,
-      headers: { authorization: `Bearer ${staffToken}` },
-      body: {
-        decision: 'needs_fix',
-        note: 'Reviewer requested correction based on flagged check.',
-      },
-    });
-    if (decisionRes.statusCode === 200) {
-      rawStatus = 'needs_fix';
-    }
-  }
-
-  // Map API status to expectedOutcome vocabulary
-  // In API: 'in_review' represents 'flagged'
-  let actualOutcome = rawStatus;
-  if (rawStatus === 'in_review') {
-    actualOutcome = 'flagged';
-  }
-
-  // Match evaluation: checks outcome and rule prefix matches
-  const outcomeMatch = actualOutcome === expectedOutcome;
-  const flagsMatch =
-    expectedFlags.length === 0
-      ? flagsRaised.length === 0 || expectedOutcome === 'cleared'
-      : expectedFlags.every((ef) =>
-          flagsRaised.some((rf) => {
-            const rfBase = rf.split(':')[0];
-            const efBase = ef.split(':')[0];
-            return (
-              rf === ef ||
-              rf.startsWith(ef) ||
-              ef.startsWith(rfBase) ||
-              rfBase === efBase ||
-              rf.includes(ef)
-            );
-          }),
+      if (res.res.statusCode !== 200) {
+        return fail(
+          `error_supporting_${res.res.statusCode}`,
+          `supporting ${doc.type} (${path.relative(ROOT, doc.filePath)}) upload failed with ${res.res.statusCode}`,
         );
+      }
+    }
 
-  const match = outcomeMatch && flagsMatch;
-  const timeTakenMs = Math.round(performance.now() - startTime);
+    // 4. Submit application for verification
+    const submit = await callApi(client, { method: 'POST', path: `/applications/${token}/submit` });
+    if (submit.res.statusCode !== 200) {
+      return fail(`error_submit_${submit.res.statusCode}`, 'submission failed');
+    }
+    const application = submit.res.json().application ?? {};
+    const status = application.status ?? 'unknown';
+    result.actualOutcome = STATUS_TO_OUTCOME[status] ?? status;
+    result.flagsRaised = (application.checkResults ?? [])
+      .filter((c) => c.status !== 'pass')
+      .map((c) => ({ id: baseCheckId(c.id), status: c.status }));
+  }
+
+  const raisedIds = result.flagsRaised.map((f) => f.id);
+  result.missingFlags = expectedFlags.filter((f) => !raisedIds.includes(baseCheckId(f)));
+  result.unexpectedFlags = [...new Set(raisedIds.filter((id) => !expectedFlags.map(baseCheckId).includes(id)))];
+  result.match = result.actualOutcome === result.expectedOutcome && result.missingFlags.length === 0;
+  return result;
+}
+
+function fieldScore(r) {
+  const correct = r.fields.filter((f) => f.result === 'correct').length;
+  return { correct, expected: r.fields.length };
+}
+
+function summarise(results) {
+  const ran = results.filter((r) => r.ran);
+  const timed = ran.filter((r) => r.seconds !== null);
+  const correctFields = ran.reduce((n, r) => n + fieldScore(r).correct, 0);
+  const expectedFields = ran.reduce((n, r) => n + fieldScore(r).expected, 0);
+  const matched = ran.filter((r) => r.match).length;
+  const byRealness = Object.fromEntries(REALNESS.map((k) => [k, ran.filter((r) => r.realness === k).length]));
+  const seconds = timed.map((r) => r.seconds);
 
   return {
-    index: index + 1,
-    file,
-    documentType,
-    applicantName,
-    expectedOutcome,
-    actualOutcome,
-    expectedFlags,
-    actualFlags: flagsRaised,
-    match,
-    timeTakenMs,
+    casesInManifest: results.length,
+    documentsTested: ran.length,
+    notRun: results.length - ran.length,
+    byRealness,
+    fieldAccuracy: {
+      correct: correctFields,
+      expected: expectedFields,
+      percent: expectedFields > 0 ? Math.round((correctFields / expectedFields) * 100) : null,
+    },
+    outcomeMatch: {
+      matched,
+      tested: ran.length,
+      percent: ran.length > 0 ? Math.round((matched / ran.length) * 100) : null,
+    },
+    seconds: {
+      average: seconds.length ? Number((seconds.reduce((a, b) => a + b, 0) / seconds.length).toFixed(1)) : null,
+      max: seconds.length ? Math.max(...seconds) : null,
+    },
   };
 }
 
-/**
- * Formats results into a clean terminal table.
- */
-function printResultsTable(results) {
-  console.log('\n========================================================================================================');
-  console.log('                                      ORB VERIFICATION TEST SET RESULTS                                ');
-  console.log('========================================================================================================');
-
-  const headers = ['#', 'File', 'Type', 'Applicant', 'Expected', 'Actual', 'Flags Raised', 'Time', 'Match'];
-  const colWidths = [3, 30, 16, 16, 10, 10, 24, 7, 7];
-
-  function pad(str, len) {
-    const s = String(str || '');
-    return s.length > len ? s.slice(0, len - 1) + '…' : s.padEnd(len, ' ');
-  }
-
-  const headerLine = headers.map((h, i) => pad(h, colWidths[i])).join(' | ');
-  console.log(headerLine);
-  console.log(colWidths.map((w) => '-'.repeat(w)).join('-+-'));
-
+/** Every miss, one line each: outcome, flags, fields and cases that never ran. */
+function collectMisses(results) {
+  const misses = [];
   for (const r of results) {
-    const flagsStr = r.actualFlags.length > 0 ? r.actualFlags.join(', ') : 'none';
-    const matchStr = r.match ? 'YES' : 'NO';
-    const row = [
-      pad(r.index, colWidths[0]),
-      pad(r.file, colWidths[1]),
-      pad(r.documentType, colWidths[2]),
-      pad(r.applicantName, colWidths[3]),
-      pad(r.expectedOutcome, colWidths[4]),
-      pad(r.actualOutcome, colWidths[5]),
-      pad(flagsStr, colWidths[6]),
-      pad(`${r.timeTakenMs}ms`, colWidths[7]),
-      pad(matchStr, colWidths[8]),
-    ];
-    console.log(row.join(' | '));
+    const label = `#${r.index} ${r.file}`;
+    if (!r.ran) {
+      misses.push(`${label}: NOT TESTED (${r.actualOutcome}): ${r.notes.join('; ')}`);
+      continue;
+    }
+    if (r.actualOutcome.startsWith('error_')) {
+      misses.push(`${label}: ERROR (${r.actualOutcome}): ${r.notes.join('; ')}`);
+    } else if (r.actualOutcome !== r.expectedOutcome) {
+      misses.push(`${label}: outcome expected ${r.expectedOutcome}, got ${r.actualOutcome}`);
+    }
+    for (const flag of r.missingFlags) {
+      misses.push(`${label}: expected flag ${flag} was not raised`);
+    }
+    if (r.unexpectedFlags.length > 0 && (!r.match || r.missingFlags.length > 0)) {
+      misses.push(`${label}: raised ${r.unexpectedFlags.join(', ')} instead`);
+    }
+    for (const f of r.fields.filter((x) => x.result !== 'correct')) {
+      const confidence = f.confidence === null ? '' : ` (confidence ${f.confidence})`;
+      misses.push(`${label}: field ${f.name} ${f.result}${confidence}`);
+    }
   }
-  console.log('========================================================================================================');
+  return misses;
+}
+
+function formatFlags(r) {
+  if (r.flagsRaised.length === 0) return 'none';
+  return [...new Set(r.flagsRaised.map((f) => f.id))].join(', ');
+}
+
+function formatFields(r) {
+  const { correct, expected } = fieldScore(r);
+  return expected === 0 ? '-' : `${correct}/${expected}`;
 }
 
 /**
- * Generates results.md markdown document.
- * Adheres strictly to security/privacy rules (no document contents or ID numbers logged).
+ * Formats results into a terminal table.
  */
-function generateMarkdownReport(summary, results) {
-  const lines = [];
-  lines.push('# Orb Verification Test Set Results');
-  lines.push('');
-  lines.push(`**Run Date:** ${new Date().toISOString()}`);
-  lines.push(`**API Mode:** ${summary.apiMode}`);
-  lines.push(`**Total Cases:** ${summary.total} | **Passed:** ${summary.passed} | **Failed:** ${summary.failed} | **Success Rate:** ${summary.successRate}%`);
-  lines.push('');
-  lines.push('## Test Summary');
-  lines.push('');
-  lines.push('| # | File | Document Type | Applicant Name | Expected | Actual | Flags Raised | Time | Match |');
-  lines.push('| :-: | :--- | :--- | :--- | :--- | :--- | :--- | :-: | :-: |');
+function printResultsTable(results, summary, misses, stub) {
+  const line = '='.repeat(150);
+  console.log(`\n${line}`);
+  if (stub) console.log(`  !!! ${STUB_WARNING} !!!`);
+  console.log('  ORB VERIFICATION TEST SET RESULTS');
+  console.log(line);
 
-  for (const r of results) {
-    const flagsStr = r.actualFlags.length > 0 ? `\`${r.actualFlags.join('`, `')}\`` : '—';
-    const matchBadge = r.match ? '✅ YES' : '❌ NO';
-    lines.push(
-      `| ${r.index} | \`${r.file}\` | \`${r.documentType}\` | ${r.applicantName} | \`${r.expectedOutcome}\` | \`${r.actualOutcome}\` | ${flagsStr} | ${r.timeTakenMs}ms | ${matchBadge} |`,
-    );
+  const headers = ['#', 'File', 'Type', 'Realness', 'Expected', 'Actual', 'Flags raised', 'Fields', 'Secs', 'Match'];
+  const colWidths = [3, 30, 16, 9, 15, 17, 26, 6, 5, 5];
+
+  function pad(str, len) {
+    const s = String(str ?? '');
+    return s.length > len ? s.slice(0, len - 1) + '…' : s.padEnd(len, ' ');
   }
 
-  lines.push('');
-  lines.push('---');
-  lines.push('');
-  lines.push('> **Confidentiality Notice:** Document contents, file data, and identifying registration numbers are never recorded in test reports.');
+  console.log(headers.map((h, i) => pad(h, colWidths[i])).join(' | '));
+  console.log(colWidths.map((w) => '-'.repeat(w)).join('-+-'));
+  for (const r of results) {
+    const row = [
+      r.index,
+      r.file,
+      r.documentType,
+      r.realness,
+      r.expectedOutcome,
+      r.actualOutcome,
+      formatFlags(r),
+      formatFields(r),
+      r.seconds ?? '-',
+      r.ran ? (r.match ? 'YES' : 'NO') : '-',
+    ];
+    console.log(row.map((v, i) => pad(v, colWidths[i])).join(' | '));
+  }
+  console.log(line);
 
+  const s = summary;
+  console.log(`  Documents tested:      ${s.documentsTested} of ${s.casesInManifest} (not run: ${s.notRun})`);
+  console.log(`  By realness:           real ${s.byRealness.real}, synthetic ${s.byRealness.synthetic}, random ${s.byRealness.random}`);
+  console.log(
+    `  Field accuracy:        ${s.fieldAccuracy.correct}/${s.fieldAccuracy.expected}` +
+      (s.fieldAccuracy.percent === null ? '' : ` (${s.fieldAccuracy.percent}%)`),
+  );
+  console.log(
+    `  Outcome match rate:    ${s.outcomeMatch.matched}/${s.outcomeMatch.tested}` +
+      (s.outcomeMatch.percent === null ? '' : ` (${s.outcomeMatch.percent}%)`),
+  );
+  console.log(`  Seconds per document:  average ${s.seconds.average ?? '-'}, max ${s.seconds.max ?? '-'}`);
+  console.log(line);
+  console.log(misses.length === 0 ? '  MISSES: none' : `  MISSES (${misses.length}):`);
+  for (const m of misses) console.log(`   - ${m}`);
+  console.log(line);
+}
+
+/**
+ * Generates results.md. No document contents, base64 data or field values.
+ */
+function generateMarkdownReport(report, results) {
+  const { summary: s, misses, health } = report;
+  const lines = [];
+  if (report.warning) {
+    lines.push(`> **⚠️ ${report.warning}**`);
+    lines.push('');
+  }
+  lines.push('# Orb Verification Test Set Results');
+  lines.push('');
+  lines.push(`**Run date:** ${report.timestamp}  `);
+  lines.push(`**API:** ${report.target} (${report.connection})  `);
+  lines.push(
+    `**apiMode:** \`${health.apiMode}\` · **kycMode:** \`${health.kycMode}\` · **extraction:** \`${health.extraction}\`` +
+      (health.geminiModel ? ` · **model:** \`${health.geminiModel}\`` : ''),
+  );
+  lines.push('');
+  lines.push('## Totals');
+  lines.push('');
+  lines.push('| Measure | Result |');
+  lines.push('| :--- | :--- |');
+  lines.push(`| Documents tested | ${s.documentsTested} of ${s.casesInManifest} (not run: ${s.notRun}) |`);
+  lines.push(`| By realness | real ${s.byRealness.real} · synthetic ${s.byRealness.synthetic} · random ${s.byRealness.random} |`);
+  lines.push(
+    `| Field accuracy (correct / expected) | ${s.fieldAccuracy.correct}/${s.fieldAccuracy.expected}` +
+      (s.fieldAccuracy.percent === null ? '' : ` (${s.fieldAccuracy.percent}%)`) +
+      ' |',
+  );
+  lines.push(
+    `| Outcome match rate | ${s.outcomeMatch.matched}/${s.outcomeMatch.tested}` +
+      (s.outcomeMatch.percent === null ? '' : ` (${s.outcomeMatch.percent}%)`) +
+      ' |',
+  );
+  lines.push(`| Seconds per document | average ${s.seconds.average ?? '-'} · max ${s.seconds.max ?? '-'} |`);
+  lines.push('');
+  lines.push(`## Misses (${misses.length})`);
+  lines.push('');
+  if (misses.length === 0) {
+    lines.push('None.');
+  } else {
+    for (const m of misses) lines.push(`- **${m}**`);
+  }
+  lines.push('');
+  lines.push('## Per document');
+  lines.push('');
+  lines.push('| # | File | Type | Realness | Expected | Actual | Flags raised | Field accuracy | Seconds | Match |');
+  lines.push('| :-: | :--- | :--- | :--- | :--- | :--- | :--- | :-: | :-: | :-: |');
+  for (const r of results) {
+    const match = r.ran ? (r.match ? '✅ yes' : '❌ no') : '— not run';
+    lines.push(
+      `| ${r.index} | \`${r.file}\` | \`${r.documentType}\` | ${r.realness}${r.intentionalDuplicate ? ' (dup)' : ''} | ` +
+        `\`${r.expectedOutcome}\` | \`${r.actualOutcome}\` | ${formatFlags(r)} | ${formatFields(r)} | ${r.seconds ?? '-'} | ${match} |`,
+    );
+  }
+  lines.push('');
+  lines.push('## Field detail');
+  lines.push('');
+  lines.push('| # | Field | Result | Confidence |');
+  lines.push('| :-: | :--- | :--- | :-: |');
+  for (const r of results) {
+    for (const f of r.fields) {
+      lines.push(`| ${r.index} | \`${f.name}\` | ${f.result} | ${f.confidence ?? '-'} |`);
+    }
+  }
+  lines.push('');
+  lines.push('## How this was measured');
+  lines.push('');
+  lines.push('- Each case is a fresh Wheelers application; only the case document counts toward field accuracy.');
+  lines.push('- Seconds = upload plus extraction of the case document, excluding any rate-limit wait.');
+  lines.push('- Values compare ignoring case, spaces and hyphens; dates compare as YYYY-MM-DD (numeric dates read day first).');
+  lines.push('- `needs_fix` means the upload was rejected as unreadable. No reviewer decision is recorded by this script.');
+  lines.push(
+    '- Uploads mirror the web app, which sends no perceptual hash, so the reused-image check cannot fire in these runs.',
+  );
+  lines.push('');
+  lines.push('> Document contents, base64 data and field values (ID numbers, plates, names) are never recorded in this report.');
+  lines.push('');
   return lines.join('\n');
 }
 
 async function main() {
-  const manifestPath = process.argv[2] || process.env.MANIFEST_PATH || path.resolve(process.cwd(), 'sample-docs/manifest.json');
+  const manifestPath =
+    process.argv[2] || process.env.MANIFEST_PATH || path.resolve(ROOT, 'sample-docs/manifest.json');
   console.log(`[Orb Test Runner] Loading test set manifest from: ${manifestPath}`);
 
   let manifest;
+  let requiredTypes;
   try {
     manifest = loadManifest(manifestPath);
+    assertNoAccidentalDuplicates(manifest);
+    requiredTypes = await loadRequiredTypes(BUSINESS_ID);
   } catch (err) {
-    console.error(`[Orb Test Runner Error] ${err.message}`);
+    console.error(`\n[Orb Test Runner Error] ${err.message}\n`);
     process.exit(1);
   }
 
   console.log(`[Orb Test Runner] Found ${manifest.length} test case(s). Initializing API client...`);
   const client = await initializeApiClient();
-  console.log(`[Orb Test Runner] Connected to API via ${client.mode} mode.`);
+  console.log(`[Orb Test Runner] Connected to ${client.target} via ${client.mode} mode.`);
+  if (client.mode === 'http' && !/localhost|127\.0\.0\.1/.test(client.target)) {
+    console.log('[Orb Test Runner] Note: test applications will appear in that API\'s review queue until it restarts.');
+  }
+
+  const healthRes = await client.request({ method: 'GET', path: '/health' });
+  const healthJson = healthRes.json();
+  const health = {
+    apiMode: healthJson.apiMode ?? 'unknown',
+    kycMode: healthJson.kycMode ?? 'unknown',
+    extraction: healthJson.extraction ?? 'unknown',
+    geminiModel: healthJson.geminiModel,
+  };
+  // /health reports extraction as "gemini" when live and "stub" otherwise.
+  const stub = health.apiMode !== 'live' || !['live', 'gemini'].includes(health.extraction);
+  console.log(`[Orb Test Runner] apiMode=${health.apiMode} kycMode=${health.kycMode} extraction=${health.extraction}`);
+  if (stub) {
+    console.log(`\n  !!! ${STUB_WARNING} !!!\n`);
+  }
 
   const staffToken = generateStaffToken(SESSION_SECRET);
   const results = [];
 
   for (let i = 0; i < manifest.length; i++) {
     const testCase = manifest[i];
-    process.stdout.write(`  [${i + 1}/${manifest.length}] Running ${testCase.documentType} (${testCase.expectedOutcome})... `);
-    const result = await runTestCase(client, staffToken, testCase, i);
+    process.stdout.write(
+      `  [${i + 1}/${manifest.length}] ${testCase.documentType} (${testCase.realness}, expect ${testCase.expectedOutcome})... `,
+    );
+    const result = await runTestCase(client, staffToken, testCase, i, requiredTypes);
     results.push(result);
-    console.log(result.match ? 'MATCH' : 'MISMATCH');
+    const verdict = !result.ran ? 'NOT RUN' : result.match ? 'MATCH' : 'MISS';
+    console.log(`${result.actualOutcome}${result.seconds === null ? '' : ` in ${result.seconds}s`} — ${verdict}`);
   }
 
   await client.close();
 
-  // Print results table
-  printResultsTable(results);
+  const summary = summarise(results);
+  const misses = collectMisses(results);
+  printResultsTable(results, summary, misses, stub);
 
-  // Summary stats
-  const total = results.length;
-  const passed = results.filter((r) => r.match).length;
-  const failed = total - passed;
-  const successRate = total > 0 ? Math.round((passed / total) * 100) : 0;
-
-  const summary = {
+  const report = {
+    ...(stub ? { warning: STUB_WARNING } : {}),
     timestamp: new Date().toISOString(),
-    apiMode: client.mode,
-    total,
-    passed,
-    failed,
-    successRate,
-    durationMs: results.reduce((acc, r) => acc + r.timeTakenMs, 0),
+    target: client.target,
+    connection: client.mode,
+    health,
+    summary,
+    misses,
     results: results.map((r) => ({
       index: r.index,
       file: r.file,
       documentType: r.documentType,
-      applicantName: r.applicantName,
+      realness: r.realness,
+      intentionalDuplicate: r.intentionalDuplicate,
       expectedOutcome: r.expectedOutcome,
       actualOutcome: r.actualOutcome,
-      expectedFlags: r.expectedFlags,
-      actualFlags: r.actualFlags,
-      timeTakenMs: r.timeTakenMs,
+      tested: r.ran,
       match: r.match,
+      seconds: r.seconds,
+      expectedFlags: r.expectedFlags,
+      flagsRaised: r.flagsRaised,
+      missingFlags: r.missingFlags,
+      unexpectedFlags: r.unexpectedFlags,
+      fields: r.fields,
+      notes: r.notes,
     })),
   };
 
   // Save results.json
-  const jsonPath = path.resolve(process.cwd(), 'results.json');
-  fs.writeFileSync(jsonPath, JSON.stringify(summary, null, 2), 'utf8');
+  const jsonPath = path.resolve(ROOT, 'results.json');
+  fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', 'utf8');
   console.log(`\n[Orb Test Runner] Saved JSON results to: ${jsonPath}`);
 
   // Save results.md
-  const mdPath = path.resolve(process.cwd(), 'results.md');
-  const mdContent = generateMarkdownReport(summary, results);
-  fs.writeFileSync(mdPath, mdContent, 'utf8');
+  const mdPath = path.resolve(ROOT, 'results.md');
+  fs.writeFileSync(mdPath, generateMarkdownReport(report, results), 'utf8');
   console.log(`[Orb Test Runner] Saved Markdown report to: ${mdPath}`);
 
-  console.log(`\n[Orb Test Runner] Summary: ${passed}/${total} passed (${successRate}%).\n`);
+  if (stub) {
+    console.log(`\n  !!! ${STUB_WARNING} !!!`);
+  }
+  console.log(
+    `\n[Orb Test Runner] ${summary.outcomeMatch.matched}/${summary.outcomeMatch.tested} outcomes matched, ` +
+      `${misses.length} miss(es), ${summary.notRun} not run.\n`,
+  );
 
-  if (failed > 0) {
+  if (misses.length > 0) {
     process.exit(1);
   }
 }

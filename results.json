@@ -1,47 +1,77 @@
 {
-  "timestamp": "2026-10-23T11:51:12.491Z",
-  "apiMode": "http",
-  "total": 3,
-  "passed": 0,
-  "failed": 3,
-  "successRate": 0,
-  "durationMs": 15,
+  "timestamp": "2026-10-23T21:16:32.212Z",
+  "target": "http://localhost:3001",
+  "connection": "http",
+  "health": {
+    "apiMode": "live",
+    "kycMode": "stub",
+    "extraction": "gemini",
+    "geminiModel": "gemini-3.5-flash-lite"
+  },
+  "summary": {
+    "casesInManifest": 1,
+    "documentsTested": 1,
+    "notRun": 0,
+    "byRealness": {
+      "real": 0,
+      "synthetic": 1,
+      "random": 0
+    },
+    "fieldAccuracy": {
+      "correct": 4,
+      "expected": 4,
+      "percent": 100
+    },
+    "outcomeMatch": {
+      "matched": 1,
+      "tested": 1,
+      "percent": 100
+    },
+    "seconds": {
+      "average": 2.4,
+      "max": 2.4
+    }
+  },
+  "misses": [],
   "results": [
     {
       "index": 1,
-      "file": "sample-docs/PLACEHOLDER_wheelers_drivers_licence.jpg",
-      "documentType": "drivers_licence",
-      "applicantName": "[Replace with applicant name on driver licence]",
-      "expectedOutcome": "cleared",
-      "actualOutcome": "placeholder_pending",
-      "expectedFlags": [],
-      "actualFlags": [],
-      "timeTakenMs": 7,
-      "match": false
-    },
-    {
-      "index": 2,
-      "file": "sample-docs/PLACEHOLDER_wheelers_hackney_permit.jpg",
-      "documentType": "hackney_permit",
-      "applicantName": "[Replace with applicant name on hackney permit]",
-      "expectedOutcome": "cleared",
-      "actualOutcome": "placeholder_pending",
-      "expectedFlags": [],
-      "actualFlags": [],
-      "timeTakenMs": 3,
-      "match": false
-    },
-    {
-      "index": 3,
-      "file": "sample-docs/PLACEHOLDER_wheelers_vio_certificate.jpg",
+      "file": "sample-docs/example-vio-synthetic.jpg",
       "documentType": "vio_certificate",
-      "applicantName": "[Replace with applicant name on VIO cert]",
-      "expectedOutcome": "cleared",
-      "actualOutcome": "placeholder_pending",
+      "realness": "synthetic",
+      "intentionalDuplicate": false,
+      "expectedOutcome": "precheck_passed",
+      "actualOutcome": "precheck_passed",
+      "tested": true,
+      "match": true,
+      "seconds": 2.4,
       "expectedFlags": [],
-      "actualFlags": [],
-      "timeTakenMs": 5,
-      "match": false
+      "flagsRaised": [],
+      "missingFlags": [],
+      "unexpectedFlags": [],
+      "fields": [
+        {
+          "name": "permit_number",
+          "result": "correct",
+          "confidence": 0.99
+        },
+        {
+          "name": "plate_number",
+          "result": "correct",
+          "confidence": 0.99
+        },
+        {
+          "name": "issued_to",
+          "result": "correct",
+          "confidence": 0.99
+        },
+        {
+          "name": "expiry_date",
+          "result": "correct",
+          "confidence": 0.99
+        }
+      ],
+      "notes": []
     }
   ]
 }
