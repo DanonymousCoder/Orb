@@ -248,7 +248,7 @@ async function extractWithGemini(
   }
 
   const client = options.client ?? getGeminiClient(apiKey);
-  const model = options.model ?? (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  let model = options.model ?? (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
   const mimeType = options.mimeType || 'image/jpeg';
   const hints = FIELD_HINTS[documentType];
   const specificGuidance = DOCUMENT_SPECIFIC_INSTRUCTIONS[documentType] ?? '';
@@ -293,6 +293,10 @@ async function extractWithGemini(
     } catch (err) {
       if (attempt >= maxAttempts || !isRetryable(err)) {
         throw new ExtractionError('provider', 'could not read, please retake');
+      }
+      const status = isRecord(err) && typeof err.status === 'number' ? err.status : undefined;
+      if (status === 503 && model === 'gemini-3.5-flash') {
+        model = 'gemini-3.5-flash-lite';
       }
       await delay(retryDelayMs * 2 ** (attempt - 1));
     }
