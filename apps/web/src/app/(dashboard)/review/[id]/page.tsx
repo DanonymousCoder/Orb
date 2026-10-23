@@ -314,25 +314,48 @@ function ApplicationDetailContent() {
 
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
               <Clock className="w-3.5 h-3.5" />
-              <span>{decisionRecorded ? decisionRecorded : appData?.status === 'cleared' ? 'Cleared' : 'In review'}</span>
+              <span>
+                {decisionRecorded
+                  ? decisionRecorded
+                  : appData?.status === 'precheck_passed'
+                    ? 'Pre-check passed: ready to approve'
+                    : appData?.status === 'cleared'
+                      ? 'Cleared'
+                      : 'In review'}
+              </span>
             </span>
           </div>
         </div>
       </div>
 
-      {/* Warning Banner */}
-      <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 text-amber-900 font-medium">
-          <Flag className="w-4 h-4 text-amber-700 fill-amber-700 shrink-0" />
-          <span className="font-bold">{totalFlags} {totalFlags === 1 ? 'flag requires' : 'flags require'} review</span>
-          <span className="text-amber-800/80 hidden sm:inline">
-            {checks.filter((c) => c.status !== 'pass').map((c) => c.label).slice(0, 3).join(' · ')}
-          </span>
+      {/* Status / Warning Banner */}
+      {totalFlags > 0 ? (
+        <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-900 font-medium">
+            <Flag className="w-4 h-4 text-amber-700 fill-amber-700 shrink-0" />
+            <span className="font-bold">{totalFlags} {totalFlags === 1 ? 'flag requires' : 'flags require'} review</span>
+            <span className="text-amber-800/80 hidden sm:inline">
+              {checks.filter((c) => c.status !== 'pass').map((c) => c.label).slice(0, 3).join(' · ')}
+            </span>
+          </div>
+          <div className="text-amber-800/70 text-[11px]">
+            Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
+          </div>
         </div>
-        <div className="text-amber-800/70 text-[11px]">
-          Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
+      ) : (
+        <div className="bg-[#ECFDF5] border border-emerald-200 rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-emerald-900 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span className="font-bold">Pre-check passed: ready to approve</span>
+            <span className="text-emerald-800/80 hidden sm:inline">
+              All automated checks passed cleanly. Sign-in staff review decision required to clear.
+            </span>
+          </div>
+          <div className="text-emerald-800/70 text-[11px]">
+            Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 3-Column Core Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -595,7 +618,7 @@ function ApplicationDetailContent() {
             <span className="text-xs text-slate-500">
               {totalFlags > 0
                 ? `${totalFlags} flags need your attention before a decision.`
-                : 'All automated checks passed. Ready for approval.'}
+                : 'Pre-check passed: ready to approve.'}
             </span>
 
             <div className="flex items-center gap-2">

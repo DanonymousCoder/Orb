@@ -93,7 +93,37 @@ export function findApplicationByToken(token: string): Application | undefined {
 }
 
 function isSubmittedStatus(status: ApplicationStatus): boolean {
-  return status === 'cleared' || status === 'rejected' || status === 'in_review';
+  return (
+    status === 'cleared' ||
+    status === 'rejected' ||
+    status === 'in_review' ||
+    status === 'precheck_passed'
+  );
+}
+
+export function sortApplicationsForReviewQueue(apps: Application[]): Application[] {
+  return [...apps].sort((a, b) => {
+    const isFlaggedA =
+      a.status === 'in_review' ||
+      a.status === 'needs_fix' ||
+      Boolean(a.checkResults && a.checkResults.some((c) => c.status !== 'pass'));
+    const isFlaggedB =
+      b.status === 'in_review' ||
+      b.status === 'needs_fix' ||
+      Boolean(b.checkResults && b.checkResults.some((c) => c.status !== 'pass'));
+
+    const isPrecheckA = a.status === 'precheck_passed';
+    const isPrecheckB = b.status === 'precheck_passed';
+
+    const rankA = isFlaggedA ? 0 : isPrecheckA ? 1 : 2;
+    const rankB = isFlaggedB ? 0 : isPrecheckB ? 1 : 2;
+
+    if (rankA !== rankB) return rankA - rankB;
+
+    const timeA = new Date(a.createdAt || 0).getTime();
+    const timeB = new Date(b.createdAt || 0).getTime();
+    return timeB - timeA;
+  });
 }
 
 // Document hashes from every other application, for cross-applicant reuse detection
@@ -216,9 +246,11 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       apps = apps.filter((app) => app.status === req.query.status);
     }
 
+    const sortedApps = sortApplicationsForReviewQueue(apps);
+
     return {
-      total: apps.length,
-      applications: apps,
+      total: sortedApps.length,
+      applications: sortedApps,
       mode: process.env.API_MODE || 'stub',
     };
   });
@@ -578,8 +610,8 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       outcome.checkResults.filter((r) => r.status === status).length;
     app.auditLog.push({
       type:
-        outcome.status === 'cleared'
-          ? 'APPLICATION_CLEARED_AUTOMATICALLY'
+        outcome.status === 'precheck_passed'
+          ? 'APPLICATION_PRECHECK_PASSED'
           : 'APPLICATION_FLAGGED_FOR_REVIEW',
       actor: 'system:orb_rules_engine',
       timestamp: now,
@@ -594,8 +626,8 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
 
     return {
       message:
-        outcome.status === 'cleared'
-          ? 'All checks passed; application cleared'
+        outcome.status === 'precheck_passed'
+          ? 'All checks passed; pre-check passed: ready to approve'
           : 'Application flagged for staff review',
       application: app,
     };
@@ -720,7 +752,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     if (!session) {
       return reply.unauthorized('Valid staff session required');
     }
-    const apps = Array.from(applicationStore.values());
+    const apps = sortApplicationsForReviewQueue(Array.from(applicationStore.values()));
     return {
       total: apps.length,
       applications: apps,

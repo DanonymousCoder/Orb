@@ -12,7 +12,7 @@ export const SAMPLE_APPLICATIONS: Application[] = [
       email: 'adaeze.okafor@example.com',
       vehiclePlateNumber: 'KJA-428AA',
     },
-    status: 'cleared',
+    status: 'precheck_passed',
     riskLevel: 'low',
     documents: [
       {
@@ -102,7 +102,7 @@ export const SAMPLE_APPLICATIONS: Application[] = [
         detail: { documentCount: 3 },
       },
       {
-        type: 'APPLICATION_CLEARED_AUTOMATICALLY',
+        type: 'APPLICATION_PRECHECK_PASSED',
         actor: 'system:orb_rules_engine',
         timestamp: '2026-10-18T09:18:00.000Z',
         detail: { message: 'All deterministic rules passed cleanly' },
