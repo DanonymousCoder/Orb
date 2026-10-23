@@ -1,0 +1,9 @@
+# Files never uploaded to Cloud Build. Secrets, dependencies and any
+# document images stay on this machine.
+.gcloudignore
+.git
+#!include:.gitignore
+sample-docs/
+sample_documents/
+results.json
+results.md

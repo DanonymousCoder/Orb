@@ -1,0 +1,14 @@
+# Builds the API image on Cloud Build (no local Docker needed) and pushes it
+# to Artifact Registry. The Dockerfile needs the repo root as build context.
+#   gcloud builds submit --config cloudbuild.yaml --region europe-west1
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'apps/api/Dockerfile', '-t', '${_IMAGE}:${_TAG}', '.']
+images:
+  - '${_IMAGE}:${_TAG}'
+substitutions:
+  _IMAGE: europe-west1-docker.pkg.dev/${PROJECT_ID}/orb/api
+  _TAG: latest
+options:
+  dynamicSubstitutions: true
+  logging: CLOUD_LOGGING_ONLY
