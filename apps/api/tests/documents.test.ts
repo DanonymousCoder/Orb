@@ -105,4 +105,51 @@ describe('POST /applications/:id/documents', () => {
 
     expect(response.statusCode).toBe(400);
   });
+
+  it('serves stored document file to signed-in staff with correct content type and no-cache', async () => {
+    const created = await createDraft();
+    const bytes = Buffer.from('test-image-binary-stream');
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.token}/documents`,
+      payload: {
+        type: 'drivers_licence',
+        fileName: 'licence.jpg',
+        mimeType: 'image/jpeg',
+        contentBase64: bytes.toString('base64'),
+      },
+    });
+    expect(uploadRes.statusCode).toBe(200);
+    const docId = uploadRes.json().document.id;
+
+    // 1. Without staff auth -> 401
+    const unauthRes = await app.inject({
+      method: 'GET',
+      url: `/applications/${created.id}/documents/${docId}/file`,
+    });
+    expect(unauthRes.statusCode).toBe(401);
+
+    // 2. With staff auth -> 200, correct headers & bytes
+    const staffRes = await app.inject({
+      method: 'GET',
+      url: `/applications/${created.id}/documents/${docId}/file`,
+      headers: {
+        authorization: `Bearer ${staffToken}`,
+      },
+    });
+    expect(staffRes.statusCode).toBe(200);
+    expect(staffRes.headers['content-type']).toContain('image/jpeg');
+    expect(staffRes.headers['cache-control']).toContain('no-store');
+    expect(staffRes.rawPayload).toEqual(bytes);
+
+    // 3. Unknown document -> 404
+    const notFoundRes = await app.inject({
+      method: 'GET',
+      url: `/applications/${created.id}/documents/nonexistent-doc/file`,
+      headers: {
+        authorization: `Bearer ${staffToken}`,
+      },
+    });
+    expect(notFoundRes.statusCode).toBe(404);
+  });
 });

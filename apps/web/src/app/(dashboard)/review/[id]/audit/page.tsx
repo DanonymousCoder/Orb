@@ -17,7 +17,6 @@ import {
   Send,
   Lock,
   CheckCircle2,
-  RefreshCw,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application, AuditEvent } from '@orb/shared';
@@ -306,7 +305,7 @@ export default function ApplicationAuditLogPage() {
           <div className="p-5 border-b border-slate-100 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 font-semibold text-slate-800">
               <Calendar className="w-3.5 h-3.5 text-slate-500" />
-              <span>20 October 2026</span>
+              <span>{appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</span>
             </div>
             <span className="text-slate-400">{timelineEvents.length} events · Oldest first</span>
           </div>
@@ -384,26 +383,44 @@ export default function ApplicationAuditLogPage() {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-900">Latest decision</h3>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
-                <Send className="w-3 h-3 text-amber-700" />
-                <span>Fix requested</span>
+              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
+                statusDisplay === 'Cleared'
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : statusDisplay === 'Rejected'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]'
+              }`}>
+                {statusDisplay === 'Cleared' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                {statusDisplay === 'Rejected' && <ShieldAlert className="w-3 h-3 text-rose-600" />}
+                {statusDisplay === 'Fix requested' && <Send className="w-3 h-3 text-amber-700" />}
+                <span>{statusDisplay}</span>
               </span>
             </div>
 
-            <p className="text-xs text-slate-600">Corrections requested, not rejected.</p>
+            <p className="text-xs text-slate-600">
+              {appData?.decisionNote || (statusDisplay === 'Cleared' ? 'Approved by staff reviewer.' : statusDisplay === 'Rejected' ? 'Application rejected.' : 'Review in progress or corrections requested.')}
+            </p>
 
             <div className="space-y-0.5 pt-1">
               <p className="text-xs font-semibold text-slate-900">{latestReviewer}</p>
-              <p className="text-[11px] text-slate-400">20 Oct 2026 at 10:24 WAT</p>
+              <p className="text-[11px] text-slate-400">
+                {appData?.reviewedAt
+                  ? new Date(appData.reviewedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WAT'
+                  : appData?.createdAt
+                    ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WAT'
+                    : '—'}
+              </p>
             </div>
 
             {/* Waiting for the driver callout */}
-            <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]/60 space-y-1">
-              <h4 className="text-xs font-bold text-[#065F46]">Waiting for the driver</h4>
-              <p className="text-xs text-[#065F46]/80 leading-relaxed">
-                Adaeze needs to upload two corrected documents before the review can continue.
-              </p>
-            </div>
+            {statusDisplay === 'Fix requested' && (
+              <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0]/60 space-y-1">
+                <h4 className="text-xs font-bold text-[#065F46]">Waiting for the applicant</h4>
+                <p className="text-xs text-[#065F46]/80 leading-relaxed">
+                  {appData?.applicant?.fullName || 'The applicant'} needs to upload the requested corrected documents before the review can continue.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Card 2: Document outcome */}
@@ -411,50 +428,22 @@ export default function ApplicationAuditLogPage() {
             <h3 className="text-sm font-semibold text-slate-900">Document outcome</h3>
 
             <div className="divide-y divide-slate-100 text-xs">
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-medium text-slate-700">Licence</span>
-                <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Accepted</span>
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-medium text-slate-700">Hackney permit</span>
-                <span className="text-amber-800 font-semibold flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Re-upload requested</span>
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-medium text-slate-700">VIO certificate</span>
-                <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Accepted</span>
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-medium text-slate-700">Vehicle papers</span>
-                <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Accepted</span>
-                </span>
-              </div>
-
-              <div className="py-2.5 flex items-center justify-between">
-                <span className="font-medium text-slate-700">Receipt</span>
-                <span className="text-amber-800 font-semibold flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Re-upload requested</span>
-                </span>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-100 flex items-start gap-1.5 text-xs text-amber-800">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-              <span>Permit renewal reminder included: expires 01 Nov 2026.</span>
+              {appData?.documents && appData.documents.length > 0 ? (
+                appData.documents.map((doc) => {
+                  const docLabel = String(doc.type).replace(/_/g, ' ');
+                  return (
+                    <div key={doc.id} className="py-2.5 flex items-center justify-between capitalize">
+                      <span className="font-medium text-slate-700">{docLabel}</span>
+                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Submitted</span>
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="py-2.5 text-xs text-slate-400">No documents submitted.</p>
+              )}
             </div>
           </div>
         </div>
@@ -463,7 +452,6 @@ export default function ApplicationAuditLogPage() {
       {/* Page Footer */}
       <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 pt-4 pb-8 gap-2">
         <span>All timestamps use West Africa Time (UTC+1).</span>
-        <span>Sample workspace · All applicants are fictional</span>
       </div>
     </div>
   );

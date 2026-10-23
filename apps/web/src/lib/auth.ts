@@ -5,9 +5,9 @@ export type { StaffUser };
 export { STAFF_SESSION_COOKIE };
 
 export const KNOWN_STAFF: Record<string, { name: string; role: string }> = {
-  'chioma.eze@wheelers.ng': { name: 'Chioma Eze', role: 'Senior Reviewer' },
+  'reviewer@wheelers.ng': { name: 'Staff Reviewer', role: 'Senior Reviewer' },
   'adebayo.ogundipe@wheelers.ng': { name: 'Adebayo Ogundipe', role: 'Compliance Officer' },
-  'zainab.yusuf@wheelers.ng': { name: 'Zainab Yusuf', role: 'Verification Specialist' },
+  'zainab.yusuf@wheelers.ng': { name: 'Verification Specialist', role: 'Verification Specialist' },
 };
 
 export function deriveNameFromEmail(email: string): string {

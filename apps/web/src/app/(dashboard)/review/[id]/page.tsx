@@ -28,11 +28,22 @@ import { orbApiClient } from '@/lib/api-client';
 import type { Application, CheckResult } from '@orb/shared';
 import { getStaffSession, StaffUser } from '@/lib/auth';
 
+const DOC_TYPE_LABELS: Record<string, string> = {
+  hackney_permit: 'Hackney permit',
+  vio_certificate: 'VIO certificate',
+  drivers_licence: "Driver's licence",
+  vehicle_papers: 'Vehicle papers',
+  proof_of_ownership: 'Proof of ownership',
+  receipt: 'Receipt',
+  selfie: 'Selfie',
+  national_id: 'National ID',
+};
+
 function ApplicationDetailContent() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  const id = (params?.id as string) || 'ORB-2026-0148';
+  const id = (params?.id as string) || '';
 
   // Auth & API State
   const [staff, setStaff] = useState<StaffUser | null>(null);
@@ -47,8 +58,8 @@ function ApplicationDetailContent() {
   }, []);
 
   // State
-  const [selectedDoc, setSelectedDoc] = useState<'Licence' | 'Hackney permit' | 'VIO certificate' | 'Vehicle papers' | 'Receipt'>('Hackney permit');
-  const [showOcrHighlights, setShowOcrHighlights] = useState(true);
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const [imageError, setImageError] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(100);
   const [reviewNote, setReviewNote] = useState('');
   const [isFixModalOpen, setIsFixModalOpen] = useState(false);
@@ -61,22 +72,11 @@ function ApplicationDetailContent() {
   }, [searchParams]);
 
   // Editable fields state
-  const [fields, setFields] = useState({
-    name: '',
-    plate: '',
-    expiry: '',
-    insurance: '',
-  });
+  const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [editingField, setEditingField] = useState<string | null>(null);
 
   // Re-upload checklist in Request a Fix modal
-  const [reuploadDocs, setReuploadDocs] = useState<{ [key: string]: boolean }>({
-    'Licence': false,
-    'Hackney permit': false,
-    'VIO certificate': false,
-    'Vehicle papers': false,
-    'Receipt': false,
-  });
+  const [reuploadDocs, setReuploadDocs] = useState<{ [key: string]: boolean }>({});
 
   const selectedCount = Object.values(reuploadDocs).filter(Boolean).length;
 
@@ -103,26 +103,14 @@ function ApplicationDetailContent() {
         setAppData(app);
         // Record REVIEW_OPENED audit event the first time a signed-in reviewer opens this detail page
         orbApiClient.recordReviewOpened(id).catch(() => {});
-        // Find plate and expiry from extracted fields
-        const plate = app.applicant.vehiclePlateNumber || '';
-        let expiryDate = '';
-        let insuranceVal = '';
-        for (const doc of app.documents) {
-          const exp = doc.extractedFields?.find((f) => f.name.toLowerCase().includes('expiry'));
-          if (exp?.value && !expiryDate) {
-            expiryDate = exp.value;
+        if (app.documents && app.documents.length > 0) {
+          setSelectedDocId((prev) => prev || app.documents[0].id);
+          const initialReupload: Record<string, boolean> = {};
+          for (const d of app.documents) {
+            initialReupload[DOC_TYPE_LABELS[d.type] || d.fileName || d.type] = false;
           }
-          const ins = doc.extractedFields?.find((f) => f.name.toLowerCase().includes('insurance') || f.name.toLowerCase().includes('policy'));
-          if (ins?.value && !insuranceVal) {
-            insuranceVal = ins.value;
-          }
+          setReuploadDocs(initialReupload);
         }
-        setFields({
-          name: app.applicant.fullName,
-          plate,
-          expiry: expiryDate || '—',
-          insurance: insuranceVal || '—',
-        });
         if (app.status === 'cleared') setDecisionRecorded('Cleared');
         else if (app.status === 'rejected') setDecisionRecorded('Rejected');
         else if (app.status === 'needs_fix') setDecisionRecorded('Fix requested');
@@ -204,6 +192,11 @@ function ApplicationDetailContent() {
       : nameParts[0]?.[0]?.toUpperCase() || '—';
   const vehiclePlate = appData?.applicant?.vehiclePlateNumber || '—';
   const businessIdName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
+
+  const currentDoc =
+    appData?.documents.find((d) => d.id === selectedDocId) ||
+    appData?.documents[0] ||
+    null;
 
   // Compute check results from real application only
   const checks: CheckResult[] = appData?.checkResults || [];
@@ -337,7 +330,7 @@ function ApplicationDetailContent() {
           </span>
         </div>
         <div className="text-amber-800/70 text-[11px]">
-          Submitted 20 Oct 2026, 10:04 WAT · Reviewing: {reviewerName}
+          Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
         </div>
       </div>
 
@@ -350,157 +343,79 @@ function ApplicationDetailContent() {
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-slate-900">Documents</h2>
             </div>
-            <span className="text-xs text-slate-400">5 uploaded</span>
+            <span className="text-xs text-slate-400">
+              {appData?.documents?.length || 0} uploaded
+            </span>
           </div>
 
           <div className="px-4 border-b border-slate-100 flex items-center gap-4 overflow-x-auto text-xs">
-            {(['Licence', 'Hackney permit', 'VIO certificate', 'Vehicle papers', 'Receipt'] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setSelectedDoc(tab)}
-                className={`py-2.5 font-medium border-b-2 transition-colors whitespace-nowrap ${
-                  selectedDoc === tab
-                    ? 'border-[#075E57] text-[#075E57]'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                {tab}
-              </button>
-            ))}
+            {appData?.documents && appData.documents.length > 0 ? (
+              appData.documents.map((doc) => {
+                const label = DOC_TYPE_LABELS[doc.type] || doc.fileName || doc.type;
+                const isSelected = (selectedDocId || appData.documents[0].id) === doc.id;
+                return (
+                  <button
+                    key={doc.id}
+                    onClick={() => {
+                      setSelectedDocId(doc.id);
+                      setImageError(false);
+                    }}
+                    className={`py-2.5 font-medium border-b-2 transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'border-[#075E57] text-[#075E57]'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })
+            ) : (
+              <span className="py-2.5 text-slate-400">No documents</span>
+            )}
           </div>
 
           {/* Document Preview Canvas */}
           <div className="bg-[#F1F5F9] p-6 min-h-[460px] flex items-center justify-center relative overflow-hidden">
-            {/* The Document Sheet */}
-            <div
-              className="bg-white rounded-lg shadow-sm border border-slate-200 p-6 w-full max-w-[360px] space-y-4 text-center transition-transform"
-              style={{ transform: `scale(${zoomLevel / 100})` }}
-            >
-              {/* Document Crest */}
-              <div className="space-y-1">
-                <div className="w-10 h-10 mx-auto rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600">
-                  <Building2 className="w-5 h-5 text-slate-700" />
+            {currentDoc ? (
+              imageError ? (
+                <div className="flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-2">
+                  <AlertTriangle className="w-10 h-10 text-slate-300" />
+                  <p className="text-sm font-semibold text-slate-700">Image unavailable</p>
+                  <p className="text-xs text-slate-400 max-w-xs">
+                    Unable to load preview for {DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName}.
+                  </p>
                 </div>
-                <div className="text-[11px] font-bold text-slate-800 tracking-wider uppercase">
-                  LAGOS STATE GOVERNMENT
+              ) : (
+                <div className="w-full flex items-center justify-center overflow-auto max-h-[560px]">
+                  <img
+                    src={`/api/applications/${id}/documents/${currentDoc.id}/file`}
+                    alt={DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName}
+                    onError={() => setImageError(true)}
+                    className="max-h-[500px] w-auto max-w-full object-contain rounded-lg shadow-sm border border-slate-200 transition-transform origin-center select-none"
+                    style={{ transform: `scale(${zoomLevel / 100})` }}
+                  />
                 </div>
-                <div className="text-[9px] text-slate-500 uppercase">
-                  Motor Vehicle Administration Agency
-                </div>
+              )
+            ) : (
+              <div className="flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-2">
+                <AlertTriangle className="w-10 h-10 text-slate-300" />
+                <p className="text-sm font-semibold text-slate-700">Image unavailable</p>
+                <p className="text-xs text-slate-400">No documents uploaded for this application.</p>
               </div>
-
-              {/* Title & Doc Number */}
-              <div className="border-t border-b border-slate-100 py-2">
-                <div className="text-sm font-extrabold text-slate-900 tracking-wider">
-                  HACKNEY PERMIT
-                </div>
-                <div className="text-[9px] font-mono text-slate-400">
-                  Permit no. LAS / HK / 2026 / 08421
-                </div>
-              </div>
-
-              {/* OCR Highlight 1: Name */}
-              <div
-                className={`p-2.5 rounded-lg text-left transition-all ${
-                  showOcrHighlights
-                    ? 'border-2 border-[#075E57] bg-[#EDF6F4]/30'
-                    : 'border border-slate-100 bg-slate-50/50'
-                }`}
-              >
-                {showOcrHighlights && (
-                  <span className="block text-[8px] font-bold tracking-wider text-[#075E57] uppercase">
-                    NAME · OCR REGION
-                  </span>
-                )}
-                <span className="text-xs font-semibold text-slate-900">
-                  {fields.name}
-                </span>
-              </div>
-
-              {/* Middle Row: Plate Number (Mismatch) & Vehicle Class */}
-              <div className="grid grid-cols-2 gap-2 text-left">
-                <div
-                  className={`p-2 rounded-lg transition-all ${
-                    showOcrHighlights
-                      ? 'border-2 border-rose-500 bg-rose-50/40'
-                      : 'border border-slate-100 bg-slate-50/50'
-                  }`}
-                >
-                  {showOcrHighlights && (
-                    <span className="block text-[8px] font-bold tracking-wider text-rose-600 uppercase">
-                      PLATE NUMBER · MISMATCH
-                    </span>
-                  )}
-                  <span className="text-xs font-bold text-slate-900 font-mono">
-                    {fields.plate}
-                  </span>
-                </div>
-
-                <div className="p-2 rounded-lg border border-slate-100 bg-slate-50/50">
-                  <span className="block text-[8px] text-slate-400 uppercase">
-                    VEHICLE CLASS
-                  </span>
-                  <span className="text-xs font-medium text-slate-800">
-                    Commercial
-                  </span>
-                </div>
-              </div>
-
-              {/* Bottom Row: Date Issued & Expiry Date (Warning) */}
-              <div className="grid grid-cols-2 gap-2 text-left">
-                <div className="p-2 rounded-lg border border-slate-100 bg-slate-50/50">
-                  <span className="block text-[8px] text-slate-400 uppercase">
-                    DATE ISSUED
-                  </span>
-                  <span className="text-xs font-medium text-slate-800">
-                    02 Nov 2025
-                  </span>
-                </div>
-
-                <div
-                  className={`p-2 rounded-lg transition-all ${
-                    showOcrHighlights
-                      ? 'border-2 border-amber-500 bg-amber-50/40'
-                      : 'border border-slate-100 bg-slate-50/50'
-                  }`}
-                >
-                  {showOcrHighlights && (
-                    <span className="block text-[8px] font-bold tracking-wider text-amber-700 uppercase">
-                      EXPIRY DATE · 12 DAYS LEFT
-                    </span>
-                  )}
-                  <span className="text-xs font-bold text-slate-900 font-mono">
-                    {fields.expiry}
-                  </span>
-                </div>
-              </div>
-
-              {/* Signatures & Footer */}
-              <div className="pt-2 flex items-center justify-between text-[8px] text-slate-400 border-t border-slate-100">
-                <span>Authorised signature</span>
-                <span className="uppercase tracking-widest text-[7px] text-slate-300">
-                  ILLUSTRATIVE DOCUMENT
-                </span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Canvas Bottom Toolbar */}
           <div className="p-3 bg-white border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={showOcrHighlights}
-                onChange={(e) => setShowOcrHighlights(e.target.checked)}
-                className="w-3.5 h-3.5 text-[#075E57] rounded border-slate-300 focus:ring-[#075E57]"
-              />
-              <span className="text-xs text-slate-600">Highlighted fields read by AI</span>
-            </label>
+            <span className="text-[11px] text-slate-400 font-mono truncate max-w-[200px]">
+              {currentDoc ? (DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName) : 'No document selected'}
+            </span>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setZoomLevel((z) => Math.max(70, z - 10))}
+                onClick={() => setZoomLevel((z) => Math.max(50, z - 10))}
                 className="w-6 h-6 rounded flex items-center justify-center text-slate-500 hover:bg-slate-100"
                 title="Zoom out"
               >
@@ -511,7 +426,7 @@ function ApplicationDetailContent() {
               </span>
               <button
                 type="button"
-                onClick={() => setZoomLevel((z) => Math.min(150, z + 10))}
+                onClick={() => setZoomLevel((z) => Math.min(250, z + 10))}
                 className="w-6 h-6 rounded flex items-center justify-center text-slate-500 hover:bg-slate-100"
                 title="Zoom in"
               >
@@ -534,135 +449,72 @@ function ApplicationDetailContent() {
           <div className="space-y-4">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Extracted fields</h2>
-              <p className="text-xs text-slate-400">AI-extracted · Editable</p>
+              <p className="text-xs text-slate-400">
+                {currentDoc ? `${DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName} · Editable` : 'AI-extracted · Editable'}
+              </p>
             </div>
 
-            {/* Field 1: Name */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">Name</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  <Check className="w-2.5 h-2.5" />
-                  <span>High</span>
-                </span>
-              </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={fields.name}
-                  onChange={(e) => setFields({ ...fields, name: e.target.value })}
-                  disabled={editingField !== 'name'}
-                  className={`w-full h-10 px-3 pr-8 rounded-lg text-xs font-medium border text-slate-900 transition-colors ${
-                    editingField === 'name'
-                      ? 'border-[#075E57] bg-white ring-1 ring-[#075E57]'
-                      : 'border-slate-200 bg-slate-50/50'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setEditingField(editingField === 'name' ? null : 'name')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">Matches all uploaded documents</p>
-            </div>
+            {currentDoc?.extractedFields && currentDoc.extractedFields.length > 0 ? (
+              currentDoc.extractedFields.map((field) => {
+                const fieldKey = `${currentDoc.id}:${field.name}`;
+                const currentValue = fieldEdits[fieldKey] !== undefined ? fieldEdits[fieldKey] : field.value;
+                const isEditing = editingField === fieldKey;
+                const isHigh = field.confidence >= 0.85;
+                const isMed = field.confidence >= 0.7 && field.confidence < 0.85;
 
-            {/* Field 2: Plate Number */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">Plate number</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-                  <AlertTriangle className="w-2.5 h-2.5" />
-                  <span>Medium</span>
-                </span>
+                return (
+                  <div key={field.name} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700 capitalize">
+                        {field.name.replace(/_/g, ' ')}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          isHigh
+                            ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                            : isMed
+                              ? 'text-amber-800 bg-amber-50 border-amber-200'
+                              : 'text-rose-700 bg-rose-50 border-rose-200'
+                        }`}
+                      >
+                        {isHigh && <Check className="w-2.5 h-2.5" />}
+                        {isMed && <AlertTriangle className="w-2.5 h-2.5" />}
+                        {!isHigh && !isMed && <X className="w-2.5 h-2.5" />}
+                        <span>
+                          {isHigh ? 'High' : isMed ? 'Medium' : 'Low'} ({Math.round(field.confidence * 100)}%)
+                        </span>
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={currentValue}
+                        onChange={(e) =>
+                          setFieldEdits((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                        }
+                        disabled={!isEditing}
+                        className={`w-full h-10 px-3 pr-8 rounded-lg text-xs font-medium border text-slate-900 transition-colors ${
+                          isEditing
+                            ? 'border-[#075E57] bg-white ring-1 ring-[#075E57]'
+                            : 'border-slate-200 bg-slate-50/50'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditingField(isEditing ? null : fieldKey)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="py-8 text-center text-xs text-slate-400">
+                No extracted fields available for this document.
               </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={fields.plate}
-                  onChange={(e) => setFields({ ...fields, plate: e.target.value })}
-                  disabled={editingField !== 'plate'}
-                  className={`w-full h-10 px-3 pr-8 rounded-lg text-xs font-mono font-bold border transition-colors ${
-                    editingField === 'plate'
-                      ? 'border-[#075E57] bg-white ring-1 ring-[#075E57] text-slate-900'
-                      : 'border-rose-300 bg-rose-50/30 text-rose-800'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setEditingField(editingField === 'plate' ? null : 'plate')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-
-            {/* Field 3: Expiry Date */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">Expiry date</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  <Check className="w-2.5 h-2.5" />
-                  <span>High</span>
-                </span>
-              </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={fields.expiry}
-                  onChange={(e) => setFields({ ...fields, expiry: e.target.value })}
-                  disabled={editingField !== 'expiry'}
-                  className={`w-full h-10 px-3 pr-8 rounded-lg text-xs font-mono border text-slate-900 transition-colors ${
-                    editingField === 'expiry'
-                      ? 'border-[#075E57] bg-white ring-1 ring-[#075E57]'
-                      : 'border-slate-200 bg-slate-50/50'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setEditingField(editingField === 'expiry' ? null : 'expiry')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">Hackney permit · Expires in 12 days</p>
-            </div>
-
-            {/* Field 4: Insurance */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700">Insurance</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  <Check className="w-2.5 h-2.5" />
-                  <span>High</span>
-                </span>
-              </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={fields.insurance}
-                  onChange={(e) => setFields({ ...fields, insurance: e.target.value })}
-                  disabled={editingField !== 'insurance'}
-                  className={`w-full h-10 px-3 pr-8 rounded-lg text-xs font-medium border text-slate-900 transition-colors ${
-                    editingField === 'insurance'
-                      ? 'border-[#075E57] bg-white ring-1 ring-[#075E57]'
-                      : 'border-slate-200 bg-slate-50/50'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setEditingField(editingField === 'insurance' ? null : 'insurance')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">Vehicle papers · Valid until 18 Mar 2027</p>
-            </div>
+            )}
           </div>
 
           {/* Confidence Note */}
@@ -806,7 +658,7 @@ function ApplicationDetailContent() {
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">Request a fix</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Ask Adaeze Okafor to correct these documents. This is not a rejection.
+                    Ask {appData?.applicant?.fullName || 'the applicant'} to correct these documents. This is not a rejection.
                   </p>
                 </div>
               </div>
@@ -826,55 +678,56 @@ function ApplicationDetailContent() {
               <div className="md:col-span-5 space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-900">Documents to re-upload</span>
-                  <span className="text-slate-500">{selectedCount} of 5 selected</span>
+                  <span className="text-slate-500">
+                    {selectedCount} of {appData?.documents?.length || 0} selected
+                  </span>
                 </div>
 
                 <div className="space-y-2">
-                  {[
-                    { id: 'Licence', label: 'Licence' },
-                    { id: 'Hackney permit', label: 'Hackney permit' },
-                    { id: 'VIO certificate', label: 'VIO certificate' },
-                    { id: 'Vehicle papers', label: 'Vehicle papers' },
-                    { id: 'Receipt', label: 'Receipt' },
-                  ].map((doc) => {
-                    const isChecked = reuploadDocs[doc.id];
-                    return (
-                      <div
-                        key={doc.id}
-                        onClick={() => toggleDocSelection(doc.id)}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex items-start gap-3 ${
-                          isChecked
-                            ? 'bg-[#EDF6F4]/40 border-[#075E57] shadow-sm'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => {}}
-                          className="mt-0.5 w-4 h-4 text-[#075E57] rounded border-slate-300 focus:ring-[#075E57]"
-                        />
-                        <div className="space-y-0.5">
-                          <span className="text-xs font-semibold text-slate-900 block">
-                            {doc.label}
-                          </span>
-                          <span className="text-[11px] block">
-                            {isChecked ? (
-                              <span className="text-[#075E57] font-medium flex items-center gap-1">
-                                <RefreshCw className="w-2.5 h-2.5" />
-                                <span>Selected for re-upload</span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 flex items-center gap-1">
-                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
-                                <span>Accepted · No re-upload needed</span>
-                              </span>
-                            )}
-                          </span>
+                  {appData?.documents && appData.documents.length > 0 ? (
+                    appData.documents.map((doc) => {
+                      const docLabel = DOC_TYPE_LABELS[doc.type] || doc.fileName || doc.type;
+                      const isChecked = !!reuploadDocs[docLabel];
+                      return (
+                        <div
+                          key={doc.id}
+                          onClick={() => toggleDocSelection(docLabel)}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex items-start gap-3 ${
+                            isChecked
+                              ? 'bg-[#EDF6F4]/40 border-[#075E57] shadow-sm'
+                              : 'bg-white border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="mt-0.5 w-4 h-4 text-[#075E57] rounded border-slate-300 focus:ring-[#075E57]"
+                          />
+                          <div className="space-y-0.5">
+                            <span className="text-xs font-semibold text-slate-900 block">
+                              {docLabel}
+                            </span>
+                            <span className="text-[11px] block">
+                              {isChecked ? (
+                                <span className="text-[#075E57] font-medium flex items-center gap-1">
+                                  <RefreshCw className="w-2.5 h-2.5" />
+                                  <span>Selected for re-upload</span>
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 flex items-center gap-1">
+                                  <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                                  <span>Accepted · No re-upload needed</span>
+                                </span>
+                              )}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  ) : (
+                    <p className="text-xs text-slate-400">No documents found.</p>
+                  )}
                 </div>
               </div>
 

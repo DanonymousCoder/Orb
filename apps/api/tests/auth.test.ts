@@ -698,4 +698,73 @@ describe('Auth & Session Security', () => {
       }
     });
   });
+
+  describe('POST /admin/reset-data security', () => {
+    const validStaff: StaffUser = {
+      id: 'staff:reset-tester',
+      name: 'Reset Tester',
+      email: 'tester@wheelers.ng',
+      role: 'admin',
+    };
+    const validToken = signSession(validStaff);
+    const origEnableReset = process.env.ENABLE_RESET;
+
+    afterEach(() => {
+      if (origEnableReset !== undefined) {
+        process.env.ENABLE_RESET = origEnableReset;
+      } else {
+        delete process.env.ENABLE_RESET;
+      }
+    });
+
+    it('returns 404 when ENABLE_RESET is not set or false, even with valid staff token', async () => {
+      delete process.env.ENABLE_RESET;
+      const res1 = await app.inject({
+        method: 'POST',
+        url: '/admin/reset-data',
+        headers: { authorization: `Bearer ${validToken}` },
+      });
+      expect(res1.statusCode).toBe(404);
+
+      process.env.ENABLE_RESET = 'false';
+      const res2 = await app.inject({
+        method: 'POST',
+        url: '/admin/reset-data',
+        headers: { authorization: `Bearer ${validToken}` },
+      });
+      expect(res2.statusCode).toBe(404);
+    });
+
+    it('returns 404 when ENABLE_RESET=true but no staff session is provided', async () => {
+      process.env.ENABLE_RESET = 'true';
+      const res = await app.inject({
+        method: 'POST',
+        url: '/admin/reset-data',
+      });
+      expect(res.statusCode).toBe(404);
+    });
+
+    it('returns 404 when ENABLE_RESET=true with an invalid staff token', async () => {
+      process.env.ENABLE_RESET = 'true';
+      const res = await app.inject({
+        method: 'POST',
+        url: '/admin/reset-data',
+        headers: { authorization: 'Bearer invalid.fake.token' },
+      });
+      expect(res.statusCode).toBe(404);
+    });
+
+    it('returns 200 when ENABLE_RESET=true and valid staff session is present', async () => {
+      process.env.ENABLE_RESET = 'true';
+      const res = await app.inject({
+        method: 'POST',
+        url: '/admin/reset-data',
+        headers: { authorization: `Bearer ${validToken}` },
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json();
+      expect(data.success).toBe(true);
+      expect(data.message).toContain('Reset complete');
+    });
+  });
 });

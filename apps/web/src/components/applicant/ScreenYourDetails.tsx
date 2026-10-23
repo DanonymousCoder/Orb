@@ -90,7 +90,7 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Adaeze Okafor"
+              placeholder="e.g. Full Legal Name"
               className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
             />
           </div>

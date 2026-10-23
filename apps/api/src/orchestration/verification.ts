@@ -7,6 +7,7 @@ import {
   checkNameConsistency,
   checkPlateConsistency,
   detectReusedImage,
+  checkFieldConfidence,
   type PreviouslySeenHashRecord,
   type ProviderVerificationData,
 } from '@orb/rules';
@@ -224,11 +225,13 @@ export async function runVerification(
     }
   }
 
-  const providerChecks = evaluated.flatMap((entry) => {
-    const spec = PROVIDER_LOOKUPS[entry.doc.type];
-    return spec ? [runProviderCheck(entry, spec, kycProvider)] : [];
-  });
-  results.push(...(await Promise.all(providerChecks)));
+  if (rules.checkProvider) {
+    const providerChecks = evaluated.flatMap((entry) => {
+      const spec = PROVIDER_LOOKUPS[entry.doc.type];
+      return spec ? [runProviderCheck(entry, spec, kycProvider)] : [];
+    });
+    results.push(...(await Promise.all(providerChecks)));
+  }
 
   if (rules.detectReusedImage) {
     for (const { rule, doc } of evaluated) {
@@ -242,6 +245,20 @@ export async function runVerification(
         ),
       );
     }
+  }
+
+  const threshold = rules.minConfidenceThreshold ?? 0.7;
+  for (const { rule, doc } of evaluated) {
+    results.push(
+      scoped(
+        checkFieldConfidence(doc.extractedFields, {
+          threshold,
+          requiredFields: rule.fieldsToCheck,
+          label: `Confidence: ${rule.label}`,
+        }),
+        doc.id,
+      ),
+    );
   }
 
   return { ...decideOutcome(results), checkResults: results };

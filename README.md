@@ -73,7 +73,7 @@ Key environment variables:
 
 ### 3. Development Server
 
-Run both the Web application (`apps/web` on port 3000) and the Fastify API (`apps/api` on port 3001) concurrently:
+Run both the Web application (`apps/web` on port 3000) and the Fastify API (`apps/api` on port 3001) concurrently in watch mode:
 
 ```bash
 pnpm run dev
@@ -81,8 +81,17 @@ pnpm run dev
 
 - Web App: [http://localhost:3000](http://localhost:3000)
 - Staff Review Queue: [http://localhost:3000/review](http://localhost:3000/review)
-- Applicant Flow Demo: [http://localhost:3000/apply/tok_adaeze_okafor_001](http://localhost:3000/apply/tok_adaeze_okafor_001)
 - Fastify Health Check: [http://localhost:3001/health](http://localhost:3001/health)
+
+### 4. Demo Mode (Non-Restarting)
+
+For live demos, pitch presentations, or production-like stability without file watchers restarting servers:
+
+```bash
+pnpm demo
+```
+
+This compiles every package and application, starts the API service directly with Node (`node dist/index.js`), and runs the web app with `next start`. File saves will never restart the server or discard in-memory session and review state.
 
 ---
 
@@ -90,6 +99,7 @@ pnpm run dev
 
 | Command              | Action                                                         |
 | :------------------- | :------------------------------------------------------------- |
+| `pnpm demo`          | Builds everything and runs API (node) + Web (next start)       |
 | `pnpm run build`     | Compiles all packages and applications                         |
 | `pnpm run test`      | Runs all Vitest test suites (pure rule tests and config tests) |
 | `pnpm run test:set`  | Runs batch verification test set (`scripts/run-test-set`)      |

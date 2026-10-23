@@ -56,10 +56,26 @@ async function run() {
 
   console.log('Wiping data...');
 
+  let authToken = null;
   try {
+    const { signSession } = await import('../apps/api/src/auth/session.js');
+    authToken = signSession({
+      email: 'admin@wheelers.ng',
+      name: 'Admin',
+      role: 'admin',
+    });
+  } catch {
+    // ignore
+  }
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`;
+    }
     const res = await fetch(`${API_ORIGIN}/admin/reset-data`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({}),
     });
 

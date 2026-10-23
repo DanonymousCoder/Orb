@@ -25,8 +25,10 @@ export const RuleSettingsSchema = z.object({
   checkPlateConsistency: z.boolean().default(true),
   checkExpiry: z.boolean().default(true),
   checkInsurance: z.boolean().default(false),
+  checkProvider: z.boolean().default(false),
   detectReusedImage: z.boolean().default(true),
   maxPerceptualHammingDistance: z.number().int().min(0).max(64).default(5),
+  minConfidenceThreshold: z.number().min(0).max(1).default(0.7),
 });
 
 export const BusinessConfigSchema = z.object({
