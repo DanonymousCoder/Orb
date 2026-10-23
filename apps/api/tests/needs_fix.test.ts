@@ -63,7 +63,7 @@ describe('Needs Fix Remediation Loop', () => {
     resetRateLimits();
   });
 
-  it('completes full loop: reviewer requests fix, driver reopens link, replaces document, and resubmits to cleared', async () => {
+  it('completes full loop: reviewer requests fix, driver reopens link, replaces document, resubmits to precheck_passed, and staff approves to cleared', async () => {
     // 1. Staff creates draft application invite
     const created = await createApplication();
     expect(created.token).toMatch(/^tok_/);
@@ -125,25 +125,44 @@ describe('Needs Fix Remediation Loop', () => {
     // 7. Driver resubmits the application
     const submit2Res = await submit(created.token);
     expect(submit2Res.statusCode).toBe(200);
-    const finalApp = submit2Res.json().application;
+    const precheckApp = submit2Res.json().application;
 
-    // The replacement document wins over the old one and the application is now cleared!
-    expect(finalApp.status).toBe('cleared');
-    expect(finalApp.riskLevel).toBe('low');
+    // The replacement document wins over the old one and the application is now precheck_passed!
+    expect(precheckApp.status).toBe('precheck_passed');
+    expect(precheckApp.riskLevel).toBe('low');
 
-    // Verify complete audit trail
-    const auditTypes = finalApp.auditLog.map((e: { type: string }) => e.type);
+    // Verify complete audit trail before final staff decision
+    const auditTypes = precheckApp.auditLog.map((e: { type: string }) => e.type);
     expect(auditTypes).toContain('APPLICATION_CREATED');
     expect(auditTypes).toContain('DOCUMENT_ATTACHED');
     expect(auditTypes).toContain('APPLICATION_SUBMITTED');
     expect(auditTypes).toContain('APPLICATION_FLAGGED_FOR_REVIEW');
     expect(auditTypes).toContain('REVIEW_OPENED');
     expect(auditTypes).toContain('STAFF_DECISION_RECORDED');
-    expect(auditTypes).toContain('APPLICATION_CLEARED_AUTOMATICALLY');
+    expect(auditTypes).toContain('APPLICATION_PRECHECK_PASSED');
 
-    const decisionEvent = finalApp.auditLog.find((e: { type: string }) => e.type === 'STAFF_DECISION_RECORDED');
+    const decisionEvent = precheckApp.auditLog.find((e: { type: string }) => e.type === 'STAFF_DECISION_RECORDED');
     expect(decisionEvent.actor).toBe('Adebayo Ogundipe');
     expect(decisionEvent.detail.decision).toBe('needs_fix');
     expect(decisionEvent.detail.note).toBe(fixNote);
+
+    // 8. Only a signed-in staff decision can set "cleared", and the audit log records who approved it
+    const approveRes = await app.inject({
+      method: 'POST',
+      url: `/applications/${created.id}/decision`,
+      headers: { authorization: `Bearer ${staffToken}` },
+      payload: {
+        decision: 'cleared',
+        note: 'Replacement verified and approved',
+      },
+    });
+    expect(approveRes.statusCode).toBe(200);
+    const finalApp = approveRes.json().application;
+    expect(finalApp.status).toBe('cleared');
+    expect(finalApp.reviewedBy).toBe('Adebayo Ogundipe');
+
+    const finalDecisionEvent = [...finalApp.auditLog].reverse().find((e: { type: string }) => e.type === 'STAFF_DECISION_RECORDED');
+    expect(finalDecisionEvent.actor).toBe('Adebayo Ogundipe');
+    expect(finalDecisionEvent.detail.decision).toBe('cleared');
   });
 });

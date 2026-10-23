@@ -134,7 +134,7 @@ export const orbApiClient = {
 
   /**
    * Submit for verification: runs the rules pipeline and returns the application
-   * as "cleared" or "in_review". Fails with 422 if required documents are missing.
+   * as "precheck_passed" or "in_review". Fails with 422 if required documents are missing.
    */
   async submitApplication(
     applicationIdOrToken: string,

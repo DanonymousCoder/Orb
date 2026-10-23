@@ -38,7 +38,13 @@ interface QueueItem {
   flagsCount: number;
   submittedDate: string;
   submittedTime: string;
-  status: 'In review' | 'Needs review' | 'Needs fix' | 'Cleared' | 'Rejected';
+  status:
+    | 'In review'
+    | 'Needs review'
+    | 'Needs fix'
+    | 'Cleared'
+    | 'Rejected'
+    | 'Pre-check passed: ready to approve';
 }
 
 function formatMinutes(minutes: number): string {
@@ -96,7 +102,7 @@ function computeAverageTurnaround(apps: Application[]): string {
     if (Array.isArray(app.auditLog)) {
       const submitEvent = app.auditLog.find((e) => e.type === 'APPLICATION_SUBMITTED');
       const decisionEvent = [...app.auditLog].reverse().find(
-        (e) => e.type === 'STAFF_DECISION_RECORDED' || e.type === 'APPLICATION_CLEARED_AUTOMATICALLY',
+        (e) => e.type === 'STAFF_DECISION_RECORDED',
       );
       if (submitEvent && decisionEvent) {
         const start = new Date(submitEvent.timestamp).getTime();
@@ -113,14 +119,33 @@ function computeAverageTurnaround(apps: Application[]): string {
   return formatMinutes(avg);
 }
 
-function computeClearedAutomaticallyPct(apps: Application[]): string {
+function computePrecheckPassedPct(apps: Application[]): string {
   if (apps.length === 0) return '—';
-  const autoCleared = apps.filter((app) => {
-    const hasAutoEvent = app.auditLog?.some((e) => e.type === 'APPLICATION_CLEARED_AUTOMATICALLY');
-    const hasStaffDecision = app.auditLog?.some((e) => e.type === 'STAFF_DECISION_RECORDED');
-    return (hasAutoEvent || app.status === 'cleared') && !hasStaffDecision && !app.reviewedBy;
+  const precheckPassed = apps.filter((app) => {
+    const hasPrecheckEvent = app.auditLog?.some(
+      (e) =>
+        e.type === 'APPLICATION_PRECHECK_PASSED' ||
+        e.type === 'APPLICATION_CLEARED_AUTOMATICALLY',
+    );
+    return app.status === 'precheck_passed' || hasPrecheckEvent;
   }).length;
-  return `${Math.round((autoCleared / apps.length) * 100)}%`;
+  return `${Math.round((precheckPassed / apps.length) * 100)}%`;
+}
+
+function sortQueueItems(queueItems: QueueItem[]): QueueItem[] {
+  return [...queueItems].sort((a, b) => {
+    const isFlagged = (item: QueueItem) =>
+      item.flagsCount > 0 ||
+      item.status === 'In review' ||
+      item.status === 'Needs fix';
+    const isPrecheck = (item: QueueItem) =>
+      item.status === 'Pre-check passed: ready to approve';
+
+    const rankA = isFlagged(a) ? 0 : isPrecheck(a) ? 1 : 2;
+    const rankB = isFlagged(b) ? 0 : isPrecheck(b) ? 1 : 2;
+
+    return rankA - rankB;
+  });
 }
 
 function mapAppToQueueItem(app: Application): QueueItem {
@@ -163,8 +188,11 @@ function mapAppToQueueItem(app: Application): QueueItem {
     rejected: 'Rejected',
     submitted: 'Needs review',
     draft: 'Needs review',
+    precheck_passed: 'Pre-check passed: ready to approve',
   };
-  const status = statusMap[app.status] || 'In review';
+  const status =
+    statusMap[app.status] ||
+    (app.status === 'precheck_passed' ? 'Pre-check passed: ready to approve' : 'In review');
 
   return {
     id: app.id,
@@ -219,7 +247,7 @@ export default function ApplicationReviewQueuePage() {
       const res = await orbApiClient.listApplications();
       if (res && Array.isArray(res.applications)) {
         setRawApplications(res.applications);
-        setItems(res.applications.map(mapAppToQueueItem));
+        setItems(sortQueueItems(res.applications.map(mapAppToQueueItem)));
         setIsStubMode(res.mode === 'stub');
       } else {
         throw new Error('Invalid response structure received from API');
@@ -296,7 +324,10 @@ export default function ApplicationReviewQueuePage() {
   const waitingCount = !hasRealData
     ? '—'
     : items.filter(
-        (item) => item.status === 'In review' || item.status === 'Needs review',
+        (item) =>
+          item.status === 'In review' ||
+          item.status === 'Needs review' ||
+          item.status === 'Pre-check passed: ready to approve',
       ).length;
   const clearedCount = items.filter((item) => item.status === 'Cleared').length;
   const needsFixCount = items.filter((item) => item.status === 'Needs fix').length;
@@ -311,35 +342,42 @@ export default function ApplicationReviewQueuePage() {
     : hasRealData
       ? computeAverageTurnaround(rawApplications)
       : '—';
-  const clearedAutoPct = isStubMode
+  const precheckPassedPct = isStubMode
     ? 'Demo data'
     : hasRealData
-      ? computeClearedAutomaticallyPct(rawApplications)
+      ? computePrecheckPassedPct(rawApplications)
       : '—';
 
-  const filteredItems = items.filter((item) => {
-    // Tab filter
-    if (activeTab === 'Needs review') {
-      if (item.status !== 'Needs review' && item.status !== 'In review') return false;
-    } else if (activeTab === 'Needs fix') {
-      if (item.status !== 'Needs fix') return false;
-    } else if (activeTab === 'Cleared') {
-      if (item.status !== 'Cleared') return false;
-    }
+  const filteredItems = sortQueueItems(
+    items.filter((item) => {
+      // Tab filter
+      if (activeTab === 'Needs review') {
+        if (
+          item.status !== 'Needs review' &&
+          item.status !== 'In review' &&
+          item.status !== 'Pre-check passed: ready to approve'
+        )
+          return false;
+      } else if (activeTab === 'Needs fix') {
+        if (item.status !== 'Needs fix') return false;
+      } else if (activeTab === 'Cleared') {
+        if (item.status !== 'Cleared') return false;
+      }
 
-    // Search query
-    if (searchQuery.trim() !== '') {
-      const q = searchQuery.toLowerCase();
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.plate.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q) ||
-        item.businessName.toLowerCase().includes(q)
-      );
-    }
+      // Search query
+      if (searchQuery.trim() !== '') {
+        const q = searchQuery.toLowerCase();
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.plate.toLowerCase().includes(q) ||
+          item.id.toLowerCase().includes(q) ||
+          item.businessName.toLowerCase().includes(q)
+        );
+      }
 
-    return true;
-  });
+      return true;
+    }),
+  );
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-8 space-y-6">
@@ -453,7 +491,7 @@ export default function ApplicationReviewQueuePage() {
         {/* Metric 4 */}
         <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-col justify-between h-[134px]">
           <div className="flex items-center justify-between text-slate-600">
-            <span className="text-xs font-medium">Cleared automatically %</span>
+            <span className="text-xs font-medium">Pre-check passed %</span>
             <ShieldCheck className="w-4 h-4 text-[#075E57]" />
           </div>
           <div
@@ -461,10 +499,10 @@ export default function ApplicationReviewQueuePage() {
               isStubMode ? 'text-2xl text-slate-600' : 'text-3xl text-slate-900'
             }`}
           >
-            {clearedAutoPct}
+            {precheckPassedPct}
           </div>
           <div className="text-xs text-slate-400">
-            {isStubMode ? 'Stub mode active' : 'Cleared without human review'}
+            {isStubMode ? 'Stub mode active' : 'Passed pre-check without flags'}
           </div>
         </div>
       </div>
@@ -709,6 +747,12 @@ export default function ApplicationReviewQueuePage() {
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
                           <AlertTriangle className="w-3 h-3" />
                           <span>Needs review</span>
+                        </span>
+                      )}
+                      {item.status === 'Pre-check passed: ready to approve' && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Pre-check passed: ready to approve</span>
                         </span>
                       )}
                       {item.status === 'Needs fix' && (

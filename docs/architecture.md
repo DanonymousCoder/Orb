@@ -30,11 +30,15 @@ Orb is designed around strict separation of concerns:
         [All Passed]           [Any Flag Raised]
               │                        │
               ▼                        ▼
-      Marked "cleared"       Routed to Staff Review Queue
-                                       │
-                                       ▼
-                             Human Compliance Decision:
-                             "cleared" | "needs_fix" | "rejected"
+  Marked "precheck_passed"       Flagged "in_review"
+              │                        │
+              └───────────┬────────────┘
+                          ▼
+              Routed to Staff Review Queue
+                          │
+                          ▼
+               Signed-in Staff Decision:
+          "cleared" | "needs_fix" | "rejected"
 ```
 
 ## 3. Configured Businesses

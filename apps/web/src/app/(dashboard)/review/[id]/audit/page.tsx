@@ -92,16 +92,17 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         icon: Flag,
         iconBg: 'bg-amber-50 text-amber-700 border border-amber-200',
       };
+    case 'APPLICATION_PRECHECK_PASSED':
     case 'APPLICATION_CLEARED_AUTOMATICALLY':
       return {
         time,
         tz,
-        title: 'Application cleared',
-        description: 'All automated verification checks passed cleanly without human intervention.',
+        title: 'Pre-check passed',
+        description: 'All automated verification checks passed cleanly. Ready for staff approval.',
         actor: 'Orb · Rules engine',
         icon: CheckCircle2,
         iconBg: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
-        badge: 'Cleared',
+        badge: 'Pre-check passed',
       };
     case 'STAFF_DECISION_RECORDED': {
       const decision = String(detail.decision || app.status);
@@ -192,11 +193,13 @@ export default function ApplicationAuditLogPage() {
   const businessName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
   const statusDisplay = appData?.status === 'cleared'
     ? 'Cleared'
-    : appData?.status === 'rejected'
-      ? 'Rejected'
-      : appData?.status === 'needs_fix'
-        ? 'Fix requested'
-        : 'In review';
+    : appData?.status === 'precheck_passed'
+      ? 'Pre-check passed: ready to approve'
+      : appData?.status === 'rejected'
+        ? 'Rejected'
+        : appData?.status === 'needs_fix'
+          ? 'Fix requested'
+          : 'In review';
 
   const latestDecisionEvent = appData?.auditLog
     ? [...appData.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED')

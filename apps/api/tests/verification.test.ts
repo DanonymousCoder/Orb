@@ -163,9 +163,9 @@ describe('findMissingDocuments', () => {
 describe('decideOutcome', () => {
   const base = { id: 'x', label: 'x', reason: 'x', source: 'rule' as const };
 
-  it('clears only when every check passes', () => {
+  it('marks as precheck_passed only when every check passes', () => {
     expect(decideOutcome([{ ...base, status: 'pass' }])).toEqual({
-      status: 'cleared',
+      status: 'precheck_passed',
       riskLevel: 'low',
     });
   });
@@ -190,11 +190,11 @@ describe('decideOutcome', () => {
 });
 
 describe('runVerification', () => {
-  it('clears a consistent wheelers application', async () => {
+  it('marks a consistent wheelers application as precheck_passed', async () => {
     const outcome = await runVerification(application([hackney(), vio()]), ctx());
 
     expect(outcome.checkResults.filter((r) => r.status !== 'pass')).toEqual([]);
-    expect(outcome.status).toBe('cleared');
+    expect(outcome.status).toBe('precheck_passed');
     expect(outcome.riskLevel).toBe('low');
   });
 
@@ -360,7 +360,7 @@ describe('runVerification', () => {
 
     expect(ids.some((id) => id.startsWith('check-expiry'))).toBe(false);
     expect(ids.some((id) => id.startsWith('check-reused-image'))).toBe(false);
-    expect(outcome.status).toBe('cleared');
+    expect(outcome.status).toBe('precheck_passed');
   });
 
   it('evaluates the latest upload when a document type was re-uploaded', async () => {
@@ -376,7 +376,7 @@ describe('runVerification', () => {
 
     expect(ids.some((id) => id.endsWith(':doc-vio-old'))).toBe(false);
     expect(ids).toContain('check-expiry-pass:doc-vio-new');
-    expect(outcome.status).toBe('cleared');
+    expect(outcome.status).toBe('precheck_passed');
   });
 
   it('routes to in_review with medium risk when a required field has confidence below threshold', async () => {

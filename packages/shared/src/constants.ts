@@ -6,6 +6,7 @@ export const APPLICATION_STATUSES: readonly ApplicationStatus[] = [
   'submitted',
   'needs_fix',
   'in_review',
+  'precheck_passed',
   'cleared',
   'rejected',
 ] as const;
@@ -39,6 +40,7 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   submitted: 'Submitted',
   needs_fix: 'Needs Fix',
   in_review: 'In Review',
+  precheck_passed: 'Pre-check passed: ready to approve',
   cleared: 'Cleared',
   rejected: 'Rejected',
 };
