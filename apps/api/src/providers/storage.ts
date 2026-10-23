@@ -133,14 +133,24 @@ export function createObjectStorage(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
 ): ObjectStorage {
-  // If Cloud Storage is wired with STORAGE_BUCKET and not in test, default to GcsObjectStorage
-  if (env.STORAGE_BUCKET?.trim() && env.NODE_ENV !== 'test') {
+  if (env.STORAGE_MODE === 'memory') {
+    return new MemoryObjectStorage();
+  }
+  // If Cloud Storage is wired with a real non-placeholder bucket and not in test, default to GcsObjectStorage
+  if (
+    env.STORAGE_BUCKET?.trim() &&
+    env.STORAGE_BUCKET.trim() !== 'your-gcs-bucket-name' &&
+    env.NODE_ENV !== 'test'
+  ) {
     return new GcsObjectStorage(env.STORAGE_BUCKET.trim(), fetchImpl);
   }
   if (env.API_MODE === 'live') {
     const bucket = env.STORAGE_BUCKET?.trim();
     if (!bucket) {
       throw new StorageError('API_MODE=live requires STORAGE_BUCKET');
+    }
+    if (bucket === 'your-gcs-bucket-name' && env.NODE_ENV !== 'test') {
+      return new MemoryObjectStorage();
     }
     return new GcsObjectStorage(bucket, fetchImpl);
   }
