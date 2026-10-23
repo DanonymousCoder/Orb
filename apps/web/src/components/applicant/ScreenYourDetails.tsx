@@ -9,26 +9,56 @@ import {
 import { Button } from '@/components/Button';
 
 interface ScreenYourDetailsProps {
-  onContinue: (details: { fullName: string; phoneNumber: string; agreed: boolean }) => void;
+  onContinue: (details: {
+    fullName: string;
+    phoneNumber: string;
+    plateNumber?: string;
+    vehicleMake?: string;
+    vehicleYear?: string;
+    city?: string;
+    agreed: boolean;
+  }) => void;
   partnerName?: string;
   initialName?: string;
   initialPhone?: string;
+  initialPlate?: string;
+  initialMake?: string;
+  initialYear?: string;
+  initialCity?: string;
 }
 
 export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
   onContinue,
   partnerName = 'Wheelers',
-  initialName = 'Adaeze Okafor',
-  initialPhone = '+234 803 456 7890',
+  initialName = '',
+  initialPhone = '',
+  initialPlate = '',
+  initialMake = '',
+  initialYear = '',
+  initialCity = '',
 }) => {
   const [fullName, setFullName] = useState(initialName);
   const [phoneNumber, setPhoneNumber] = useState(initialPhone);
-  const [agreed, setAgreed] = useState(true);
+  const [plateNumber, setPlateNumber] = useState(initialPlate);
+  const [vehicleMake, setVehicleMake] = useState(initialMake);
+  const [vehicleYear, setVehicleYear] = useState(initialYear);
+  const [city, setCity] = useState(initialCity);
+  const [agreed, setAgreed] = useState(false);
+
+  const isFormValid = agreed && fullName.trim().length > 0 && phoneNumber.trim().length > 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (agreed && fullName.trim()) {
-      onContinue({ fullName, phoneNumber, agreed });
+    if (isFormValid) {
+      onContinue({
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        plateNumber: plateNumber.trim(),
+        vehicleMake: vehicleMake.trim(),
+        vehicleYear: vehicleYear.trim(),
+        city: city.trim(),
+        agreed,
+      });
     }
   };
 
@@ -80,6 +110,62 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
             <p className="text-[13px] text-slate-500 font-normal pt-0.5">
               Use a Nigerian number you can be reached on.
             </p>
+          </div>
+
+          {/* Vehicle Plate Number */}
+          <div className="space-y-1.5">
+            <label className="block text-[15px] font-normal text-slate-800">
+              Vehicle plate number
+            </label>
+            <input
+              type="text"
+              value={plateNumber}
+              onChange={(e) => setPlateNumber(e.target.value)}
+              placeholder="e.g. KJA-428AA"
+              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] uppercase placeholder:text-slate-400 placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+            />
+          </div>
+
+          {/* Vehicle Make & Year */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="block text-[15px] font-normal text-slate-800">
+                Vehicle make
+              </label>
+              <input
+                type="text"
+                value={vehicleMake}
+                onChange={(e) => setVehicleMake(e.target.value)}
+                placeholder="e.g. Toyota"
+                className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[15px] font-normal text-slate-800">
+                Year
+              </label>
+              <input
+                type="text"
+                value={vehicleYear}
+                onChange={(e) => setVehicleYear(e.target.value)}
+                placeholder="e.g. 2018"
+                className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+              />
+            </div>
+          </div>
+
+          {/* City */}
+          <div className="space-y-1.5">
+            <label className="block text-[15px] font-normal text-slate-800">
+              Operating city
+            </label>
+            <input
+              type="text"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="e.g. Lagos"
+              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+            />
           </div>
 
           {/* Consent Checkbox */}
@@ -150,7 +236,7 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
 
       {/* Sticky Bottom Actions */}
       <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
-        <Button onClick={handleSubmit} disabled={!agreed || !fullName.trim()} variant="primary">
+        <Button onClick={handleSubmit} disabled={!isFormValid} variant="primary">
           Continue
         </Button>
         <p className="text-center text-[13px] text-slate-500 font-normal">

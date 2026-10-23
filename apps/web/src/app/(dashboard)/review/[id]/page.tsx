@@ -62,20 +62,20 @@ function ApplicationDetailContent() {
 
   // Editable fields state
   const [fields, setFields] = useState({
-    name: 'Adaeze Okafor',
-    plate: 'ABC-128DE',
-    expiry: '01 Nov 2026',
-    insurance: 'Valid',
+    name: '',
+    plate: '',
+    expiry: '',
+    insurance: '',
   });
   const [editingField, setEditingField] = useState<string | null>(null);
 
   // Re-upload checklist in Request a Fix modal
   const [reuploadDocs, setReuploadDocs] = useState<{ [key: string]: boolean }>({
     'Licence': false,
-    'Hackney permit': true,
+    'Hackney permit': false,
     'VIO certificate': false,
     'Vehicle papers': false,
-    'Receipt': true,
+    'Receipt': false,
   });
 
   const selectedCount = Object.values(reuploadDocs).filter(Boolean).length;
@@ -104,20 +104,24 @@ function ApplicationDetailContent() {
         // Record REVIEW_OPENED audit event the first time a signed-in reviewer opens this detail page
         orbApiClient.recordReviewOpened(id).catch(() => {});
         // Find plate and expiry from extracted fields
-        const plate = app.applicant.vehiclePlateNumber || 'ABC-123DE';
-        let expiryDate = '01 Nov 2026';
+        const plate = app.applicant.vehiclePlateNumber || '';
+        let expiryDate = '';
+        let insuranceVal = '';
         for (const doc of app.documents) {
           const exp = doc.extractedFields?.find((f) => f.name.toLowerCase().includes('expiry'));
-          if (exp?.value) {
+          if (exp?.value && !expiryDate) {
             expiryDate = exp.value;
-            break;
+          }
+          const ins = doc.extractedFields?.find((f) => f.name.toLowerCase().includes('insurance') || f.name.toLowerCase().includes('policy'));
+          if (ins?.value && !insuranceVal) {
+            insuranceVal = ins.value;
           }
         }
         setFields({
           name: app.applicant.fullName,
           plate,
-          expiry: expiryDate,
-          insurance: 'Valid',
+          expiry: expiryDate || '—',
+          insurance: insuranceVal || '—',
         });
         if (app.status === 'cleared') setDecisionRecorded('Cleared');
         else if (app.status === 'rejected') setDecisionRecorded('Rejected');
@@ -192,52 +196,17 @@ function ApplicationDetailContent() {
   };
 
   // Compute initials and flags
-  const applicantName = appData?.applicant?.fullName || 'Adaeze Okafor';
-  const nameParts = applicantName.split(/\s+/);
-  const initials = nameParts.length >= 2 ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase() : nameParts[0][0].toUpperCase();
-  const vehiclePlate = appData?.applicant?.vehiclePlateNumber || 'ABC-123DE';
+  const applicantName = appData?.applicant?.fullName || '—';
+  const nameParts = applicantName === '—' ? [] : applicantName.split(/\s+/);
+  const initials =
+    nameParts.length >= 2
+      ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+      : nameParts[0]?.[0]?.toUpperCase() || '—';
+  const vehiclePlate = appData?.applicant?.vehiclePlateNumber || '—';
   const businessIdName = appData?.businessId === 'bux' ? 'Bux' : 'Wheelers';
 
-  // Compute check results
-  const checks: CheckResult[] = appData?.checkResults && appData.checkResults.length > 0
-    ? appData.checkResults
-    : [
-        {
-          id: 'chk-fail-plate',
-          label: 'Plate Number Consistency',
-          status: 'fail',
-          reason: 'Plate number differs between hackney permit (ABC-128DE) and vehicle papers (ABC-123DE)',
-          source: 'rule',
-        },
-        {
-          id: 'chk-fail-reuse',
-          label: 'Image Reuse Detection',
-          status: 'fail',
-          reason: 'Receipt image matches one used on ORB-2026-0091. Request an original receipt.',
-          source: 'rule',
-        },
-        {
-          id: 'chk-warn-expiry',
-          label: 'Document Expiry Check',
-          status: 'warning',
-          reason: 'Hackney permit expires in 12 days (01 Nov 2026). Remind driver to renew.',
-          source: 'rule',
-        },
-        {
-          id: 'chk-pass-name',
-          label: 'Name Consistency',
-          status: 'pass',
-          reason: 'Name matches across all submitted documents: "Adaeze Okafor"',
-          source: 'rule',
-        },
-        {
-          id: 'chk-pass-kyc',
-          label: 'KYC Provider Licence Match',
-          status: 'pass',
-          reason: "Driver's licence verified by Prembly registry database",
-          source: 'provider',
-        },
-      ];
+  // Compute check results from real application only
+  const checks: CheckResult[] = appData?.checkResults || [];
 
   const failCount = checks.filter((c) => c.status === 'fail').length;
   const warnCount = checks.filter((c) => c.status === 'warning').length;
@@ -629,7 +598,6 @@ function ApplicationDetailContent() {
                   <Pencil className="w-3 h-3" />
                 </button>
               </div>
-              <p className="text-[11px] text-rose-600 font-medium">Vehicle papers show ABC-123DE</p>
             </div>
 
             {/* Field 3: Expiry Date */}
@@ -739,7 +707,7 @@ function ApplicationDetailContent() {
                   {chk.status === 'pass' && <Check className="w-3.5 h-3.5" />}
                   <span>
                     {chk.status.toUpperCase()}
-                    {chk.source === 'provider' ? ' · SOURCE: PREMBLY' : ''}
+                    {chk.source === 'provider' ? ' · Provider check: simulated (no live Prembly access)' : ''}
                   </span>
                 </div>
                 <h3 className="text-xs font-semibold text-slate-900">{chk.label}</h3>
@@ -931,7 +899,7 @@ function ApplicationDetailContent() {
                     A couple of documents need a fix
                   </h4>
 
-                  <p>Hi Adaeze,</p>
+                  <p>Hi {nameParts[0] || applicantName},</p>
 
                   <p>
                     Thanks for sending your documents. Please re-upload the following so we can
@@ -939,36 +907,17 @@ function ApplicationDetailContent() {
                   </p>
 
                   <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                    {reuploadDocs['Hackney permit'] && (
-                      <p>
-                        <span className="font-semibold text-slate-900">1. Hackney permit</span> — Please send a clear, current permit showing plate ABC-123DE, matching your vehicle papers. The permit you sent shows ABC-128DE.
-                      </p>
-                    )}
-                    {reuploadDocs['Receipt'] && (
-                      <p>
-                        <span className="font-semibold text-slate-900">2. Receipt</span> — Please send an original receipt belonging to this application. The image uploaded matches a receipt on another application.
-                      </p>
-                    )}
-                    {reuploadDocs['Licence'] && (
-                      <p>
-                        <span className="font-semibold text-slate-900">3. Licence</span> — Please upload a clear photo of your driver licence.
-                      </p>
-                    )}
-                    {reuploadDocs['VIO certificate'] && (
-                      <p>
-                        <span className="font-semibold text-slate-900">4. VIO certificate</span> — Please re-upload a valid VIO certificate.
-                      </p>
-                    )}
-                    {reuploadDocs['Vehicle papers'] && (
-                      <p>
-                        <span className="font-semibold text-slate-900">5. Vehicle papers</span> — Please provide vehicle papers matching your plate number.
-                      </p>
+                    {Object.entries(reuploadDocs)
+                      .filter(([, checked]) => checked)
+                      .map(([docName], idx) => (
+                        <p key={docName}>
+                          <span className="font-semibold text-slate-900">{idx + 1}. {docName}</span> — Please upload a clear, current and valid copy of this document.
+                        </p>
+                      ))}
+                    {selectedCount === 0 && (
+                      <p className="text-slate-400 italic">Select documents requiring re-upload above.</p>
                     )}
                   </div>
-
-                  <p className="text-slate-500">
-                    Your permit expires on 01 Nov 2026, in 12 days. Please remember to renew it before it expires.
-                  </p>
 
                   <p className="text-slate-500">
                     Your other documents are accepted. Thank you for helping us complete your review.

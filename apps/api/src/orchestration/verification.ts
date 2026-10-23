@@ -102,7 +102,10 @@ async function runProviderCheck(
   spec: ProviderLookup,
   kyc: KycProvider,
 ): Promise<CheckResult> {
-  const label = `Registry check: ${rule.label}`;
+  const isSimulated = kyc.mode === 'stub';
+  const label = isSimulated
+    ? 'Provider check: simulated (no live Prembly access)'
+    : `Registry check: ${rule.label}`;
   const value = findFieldValue(doc, [spec.fieldName])?.trim();
 
   let providerData: ProviderVerificationData = {};
@@ -119,20 +122,25 @@ async function runProviderCheck(
         id: `check-provider-unavailable:${doc.id}`,
         label,
         status: 'warning',
-        reason: `Registry lookup via ${kyc.name} could not be completed; verify this document manually`,
+        reason: isSimulated
+          ? 'Provider check: simulated (no live Prembly access) - lookup unavailable'
+          : `Registry lookup via ${kyc.name} could not be completed; verify this document manually`,
         source: 'provider',
       };
     }
   }
 
-  return scoped(
-    checkAgainstProvider(doc.extractedFields, providerData, {
-      label,
-      primaryFieldName: spec.fieldName,
-      providerKey: spec.providerKey,
-    }),
-    doc.id,
-  );
+  const rawResult = checkAgainstProvider(doc.extractedFields, providerData, {
+    label,
+    primaryFieldName: spec.fieldName,
+    providerKey: spec.providerKey,
+  });
+
+  if (isSimulated && rawResult.status === 'pass') {
+    rawResult.reason = 'Simulated match (no live Prembly access) against stub database';
+  }
+
+  return scoped(rawResult, doc.id);
 }
 
 /**

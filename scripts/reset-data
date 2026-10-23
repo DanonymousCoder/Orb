@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+
+/**
+ * scripts/reset-data
+ *
+ * Wipes all applications, documents, and audit events in current storage
+ * (in-memory store, memory object storage, or GCS) after asking for confirmation.
+ * Allows clean state for testing and development runs.
+ *
+ * Usage:
+ *   ./scripts/reset-data
+ *   ./scripts/reset-data --yes (or -y)
+ */
+
+import readline from 'node:readline';
+
+const args = process.argv.slice(2);
+const autoConfirm = args.includes('--yes') || args.includes('-y');
+
+const API_ORIGIN =
+  process.env.INTERNAL_API_URL ||
+  process.env.API_ORIGIN ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  'http://localhost:3001';
+
+async function promptConfirmation(question) {
+  if (autoConfirm) return true;
+  if (!process.stdin.isTTY) return true;
+
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  return new Promise((resolve) => {
+    rl.question(question, (answer) => {
+      rl.close();
+      const trimmed = answer.trim().toLowerCase();
+      resolve(trimmed === 'y' || trimmed === 'yes');
+    });
+  });
+}
+
+async function run() {
+  console.log('Orb Storage Reset Utility');
+  console.log(`Target: ${API_ORIGIN}`);
+
+  const confirmed = await promptConfirmation(
+    '⚠️  Are you sure you want to wipe all applications, documents, and audit events? (y/N) ',
+  );
+
+  if (!confirmed) {
+    console.log('Action cancelled. No data was wiped.');
+    process.exit(0);
+  }
+
+  console.log('Wiping data...');
+
+  try {
+    const res = await fetch(`${API_ORIGIN}/admin/reset-data`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      console.log(`✓ ${data.message || 'Data wiped successfully.'}`);
+      process.exit(0);
+    } else {
+      console.error(`HTTP error ${res.status}: ${await res.text()}`);
+    }
+  } catch (netErr) {
+    // If the HTTP server isn't running, run in-process directly
+    console.log('API server not reachable over HTTP; running in-process reset...');
+    try {
+      const { resetData } = await import('../apps/api/src/routes/applications.js');
+      const result = await resetData();
+      console.log(
+        `✓ Reset complete in-process. Wiped ${result.applicationsCleared} applications and storage documents.`,
+      );
+      process.exit(0);
+    } catch (importErr) {
+      console.error('Failed to run in-process reset:', importErr.message);
+      process.exit(1);
+    }
+  }
+}
+
+run();

@@ -2,9 +2,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { DocumentType } from '@orb/shared';
 import { buildApp } from '../src/app.js';
 import { signSession } from '../src/auth/session.js';
+import { seedTestApplications } from '../src/routes/applications.js';
+import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 
 // Stub extraction returns fixed expiry dates, so pin "today" to keep these deterministic
 beforeAll(() => {
+  seedTestApplications(SAMPLE_APPLICATIONS);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-20T12:00:00.000Z'));
 });
@@ -68,8 +71,8 @@ describe('POST /applications/:id/submit', () => {
   it('clears an application whose documents pass every check', async () => {
     const created = await createApplication();
     await attach(created.token, 'drivers_licence', HASHES.cleared[0]);
-    await attach(created.token, 'vehicle_papers', HASHES.cleared[1]);
-    await attach(created.token, 'receipt', HASHES.cleared[2]);
+    await attach(created.token, 'hackney_permit', HASHES.cleared[1]);
+    await attach(created.token, 'vio_certificate', HASHES.cleared[2]);
 
     const response = await submit(created.token);
 
@@ -92,8 +95,8 @@ describe('POST /applications/:id/submit', () => {
     // Stub extraction always reads "Adaeze Okafor" off the documents
     const created = await createApplication({ fullName: 'Musa Bello' });
     await attach(created.token, 'drivers_licence', HASHES.nameMismatch[0]);
-    await attach(created.token, 'vehicle_papers', HASHES.nameMismatch[1]);
-    await attach(created.token, 'receipt', HASHES.nameMismatch[2]);
+    await attach(created.token, 'hackney_permit', HASHES.nameMismatch[1]);
+    await attach(created.token, 'vio_certificate', HASHES.nameMismatch[2]);
 
     const { application } = (await submit(created.token)).json();
 
@@ -109,7 +112,8 @@ describe('POST /applications/:id/submit', () => {
   it('flags a receipt image already submitted on another application', async () => {
     const created = await createApplication();
     await attach(created.token, 'drivers_licence', HASHES.reused[0]);
-    await attach(created.token, 'vehicle_papers', HASHES.reused[1]);
+    await attach(created.token, 'hackney_permit', HASHES.reused[1]);
+    await attach(created.token, 'vio_certificate', '1111222233334444');
     await attach(created.token, 'receipt', '3c4d5e6f708192a3'); // fixture app-001's receipt
 
     const { application } = (await submit(created.token)).json();
@@ -128,7 +132,7 @@ describe('POST /applications/:id/submit', () => {
     const response = await submit(created.token);
 
     expect(response.statusCode).toBe(422);
-    expect(response.json().missingDocuments).toEqual(['vehicle_papers', 'receipt']);
+    expect(response.json().missingDocuments).toEqual(['hackney_permit', 'vio_certificate']);
   });
 
   it('refuses to resubmit an application that already has an outcome', async () => {
@@ -171,8 +175,8 @@ describe('POST /applications/:id/decision & reviewDurationMinutes', () => {
     // 1. Create and submit an application
     const created = await createApplication({ fullName: 'Review Duration Test' });
     await attach(created.token, 'drivers_licence', '1111222233334444');
-    await attach(created.token, 'vehicle_papers', '5555666677778888');
-    await attach(created.token, 'receipt', '99990000aaaabbbb');
+    await attach(created.token, 'hackney_permit', '5555666677778888');
+    await attach(created.token, 'vio_certificate', '99990000aaaabbbb');
 
     // Submit at current fake time: 2026-10-20T12:00:00.000Z
     await submit(created.token);

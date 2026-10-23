@@ -14,7 +14,7 @@ import { orbApiClient, ApiError } from '@/lib/api-client';
 import type { DocumentType } from '@orb/shared';
 
 interface ScreenCaptureUploadProps {
-  onUploadComplete?: () => void;
+  onUploadComplete?: (uploadedDoc?: { docType: DocumentType; fileName: string; previewBase64?: string }) => void;
   documentName?: string;
   applicantName?: string;
   vehicleInfo?: string;
@@ -93,16 +93,17 @@ async function resizeAndCompressImage(
 
 export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
   onUploadComplete,
-  documentName = 'Hackney permit',
-  applicantName = 'ADAEZE OKAFOR',
-  vehicleInfo = 'VEHICLE ABC-123DE · EXP 18 JUN 2028',
-  token = 'tok_adaeze_okafor_001',
-  documentType = 'hackney_permit',
+  documentName = 'Document',
+  applicantName = '',
+  vehicleInfo = '',
+  token = '',
+  documentType = 'drivers_licence',
 }) => {
   const [isUploading, setIsUploading] = useState(false);
-  const [progress, setProgress] = useState(100);
-  const [uploadedFileName, setUploadedFileName] = useState('hackney_permit.jpg');
-  const [fileSizeMb, setFileSizeMb] = useState(1.2);
+  const [progress, setProgress] = useState(0);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [fileSizeMb, setFileSizeMb] = useState<number | null>(null);
+  const [previewBase64, setPreviewBase64] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -119,6 +120,7 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
       // 1. Client-side resize and compression (max 1600px long side, JPEG 0.8)
       const { base64, sizeMb } = await resizeAndCompressImage(file, 1600, 0.8);
       setFileSizeMb(sizeMb);
+      setPreviewBase64(base64);
       setProgress(50);
 
       // 2. Attach document via API
@@ -261,56 +263,60 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
           </div>
         </div>
 
-        {/* Upload in Progress Card */}
-        <div className="space-y-2">
-          <p className="text-[15px] font-semibold text-slate-900">Upload status</p>
+        {/* Upload in Progress Card - Only shown when file selected or uploading */}
+        {uploadedFileName && (
+          <div className="space-y-2">
+            <p className="text-[15px] font-semibold text-slate-900">Upload status</p>
 
-          <div className="p-4 rounded-[12px] border border-slate-200/90 bg-white space-y-3">
-            {/* Title & Status */}
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-medium text-slate-400">
-                  {progress === 100 ? 'Attached' : isUploading ? 'Compressing & uploading' : 'Ready to upload'}
-                </p>
-                <p className="text-[14px] font-semibold text-slate-900">{uploadedFileName}</p>
+            <div className="p-4 rounded-[12px] border border-slate-200/90 bg-white space-y-3">
+              {/* Title & Status */}
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-medium text-slate-400">
+                    {progress === 100 ? 'Attached' : isUploading ? 'Compressing & uploading' : 'Ready to upload'}
+                  </p>
+                  <p className="text-[14px] font-semibold text-slate-900">{uploadedFileName}</p>
+                </div>
+
+                {progress === 100 ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-medium">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Ready</span>
+                  </span>
+                ) : isUploading ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] text-xs font-medium">
+                    <Clock className="w-3.5 h-3.5 animate-spin" />
+                    <span>Processing</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium">
+                    <span>Waiting</span>
+                  </span>
+                )}
               </div>
 
-              {progress === 100 ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-xs font-medium">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Ready</span>
-                </span>
-              ) : isUploading ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF] text-xs font-medium">
-                  <Clock className="w-3.5 h-3.5 animate-spin" />
-                  <span>Processing</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium">
-                  <span>Waiting</span>
-                </span>
+              {/* Progress Bar */}
+              <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#075E57] rounded-full transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+
+              {/* Stats */}
+              {fileSizeMb != null && (
+                <p className="text-[12.5px] text-slate-600 font-normal">
+                  {progress}% complete · {(fileSizeMb * (progress / 100)).toFixed(1)} MB of {fileSizeMb} MB
+                </p>
               )}
+
+              <p className="text-[12px] text-slate-500 leading-relaxed pt-1 border-t border-slate-50">
+                Photos are automatically optimized before upload for fast delivery. You can resume later
+                using the same link.
+              </p>
             </div>
-
-            {/* Progress Bar */}
-            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#075E57] rounded-full transition-all duration-300"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-
-            {/* Stats */}
-            <p className="text-[12.5px] text-slate-600 font-normal">
-              {progress}% complete · {(fileSizeMb * (progress / 100)).toFixed(1)} MB of {fileSizeMb} MB
-            </p>
-
-            <p className="text-[12px] text-slate-500 leading-relaxed pt-1 border-t border-slate-50">
-              Photos are automatically optimized before upload for fast delivery. You can resume later
-              using the same link.
-            </p>
           </div>
-        </div>
+        )}
 
         {/* Tip Box */}
         <div className="p-4 rounded-[12px] bg-[#EDF6F4] flex items-start gap-3 text-slate-800">
@@ -318,8 +324,8 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
           <div className="space-y-0.5">
             <p className="text-[14px] font-semibold text-slate-900">Tip</p>
             <p className="text-[13px] text-slate-600 leading-snug">
-              Avoid glare and shadows. Make sure the expiry date is readable. You can resume later
-              using your employer’s link.
+              Avoid glare and shadows. Make sure all text is readable. You can resume later
+              using your onboarding link.
             </p>
           </div>
         </div>
@@ -328,7 +334,13 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
       {/* Sticky Bottom Actions */}
       <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
         <Button
-          onClick={onUploadComplete}
+          onClick={() =>
+            onUploadComplete?.({
+              docType: documentType,
+              fileName: uploadedFileName || `${documentType}.jpg`,
+              previewBase64: previewBase64 || undefined,
+            })
+          }
           disabled={progress < 100 || isUploading}
           variant="primary"
         >

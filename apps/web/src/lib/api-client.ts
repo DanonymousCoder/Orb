@@ -188,7 +188,8 @@ export const orbApiClient = {
     applicationId: string;
     businessId: string;
     status: string;
-    applicant?: { fullName: string; phoneNumber?: string };
+    applicant?: { fullName: string; phoneNumber?: string; vehiclePlateNumber?: string };
+    documents?: Array<{ id: string; type: string; fileName: string }>;
     message?: string;
   }> {
     return request(`/apply/validate/${encodeURIComponent(token)}`);
