@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import {
   DOCUMENT_TYPES,
   type Application,
@@ -22,6 +22,8 @@ import { getObjectStorage, StorageError } from '../providers/storage.js';
 import { findMissingDocuments, runVerification } from '../orchestration/index.js';
 import { extractAndVerifySession } from '../auth/session.js';
 import { createRateLimiter } from '../auth/rate-limit.js';
+import { SAMPLE_APPLICATIONS } from '../fixtures/applicants.js';
+import { draftFixMessage } from '../services/draft-fix.js';
 
 const validateRateLimiter = createRateLimiter({
   name: 'applicant-validate',
@@ -50,8 +52,10 @@ const submitRateLimiter = createRateLimiter({
   message: 'Too many submission requests. Please wait a moment and try again.',
 });
 
-// In-memory application store (starts empty; queue reflects only real runtime data)
-const applicationStore: Map<string, Application> = new Map();
+// In-memory application store initialized with sample mock applications for reviews
+const applicationStore: Map<string, Application> = new Map(
+  SAMPLE_APPLICATIONS.map((app) => [app.id, { ...app }]),
+);
 
 /**
  * Test helper: seed fixture applications for tests only. Never used at runtime.
@@ -860,4 +864,98 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       application: app,
     };
   });
+
+  // POST /review/applications/:id/draft-fix-message - draft a fix message for driver (staff session required)
+  const handleDraftFixMessage = async (
+    req: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const session = extractAndVerifySession(req);
+    if (!session) {
+      return reply.unauthorized('Valid staff session required');
+    }
+    const { id } = req.params;
+    const app = applicationStore.get(id);
+    if (!app) {
+      return reply.notFound(`Application "${id}" not found`);
+    }
+
+    const rawName = app.applicant?.fullName?.trim() || 'Driver';
+    const driverFirstName = rawName.split(/\s+/)[0] || 'Driver';
+
+    const failedOrWarningChecks = (app.checkResults || []).filter(
+      (r) => r.status === 'fail' || r.status === 'warning',
+    );
+
+    const docTypeLabels: Record<string, string> = {
+      drivers_licence: "Driver's licence",
+      hackney_permit: 'Hackney permit',
+      vio_certificate: 'VIO certificate',
+      vehicle_papers: 'Vehicle papers',
+      proof_of_ownership: 'Proof of ownership',
+      receipt: 'Receipt',
+      selfie: 'Selfie',
+      national_id: 'National ID',
+    };
+
+    const issues = failedOrWarningChecks.map((check) => {
+      let documentName: string | undefined;
+      let fieldNames: string[] | undefined;
+
+      const docId = check.id.includes(':') ? check.id.split(':')[1] : undefined;
+      const doc = docId ? app.documents.find((d) => d.id === docId) : undefined;
+      if (doc) {
+        documentName = docTypeLabels[doc.type] || doc.type.replace(/_/g, ' ');
+        if (doc.extractedFields && doc.extractedFields.length > 0) {
+          fieldNames = doc.extractedFields.map((f) => f.name);
+        }
+      } else {
+        const labelParts = check.label.split(':');
+        if (labelParts.length > 1 && labelParts[1]) {
+          documentName = labelParts[1].trim();
+        }
+      }
+
+      return {
+        documentName,
+        fieldNames,
+        reason: check.reason,
+      };
+    });
+
+    const config = loadBusinessConfig(app.businessId);
+    const missingRules = findMissingDocuments(app, config);
+    const missingDocuments = missingRules.map((r) => r.label || r.type.replace(/_/g, ' '));
+
+    const result = await draftFixMessage({
+      driverFirstName,
+      issues,
+      missingDocuments,
+    });
+
+    const now = new Date().toISOString();
+    app.auditLog.push({
+      type: 'DRAFT_FIX_MESSAGE',
+      actor: session.name,
+      timestamp: now,
+      detail: {
+        source: result.source,
+      },
+    });
+    app.updatedAt = now;
+
+    return {
+      message: result.message,
+      source: result.source,
+    };
+  };
+
+  fastify.post<{ Params: { id: string } }>(
+    '/review/applications/:id/draft-fix-message',
+    handleDraftFixMessage,
+  );
+  fastify.post<{ Params: { id: string } }>(
+    '/applications/:id/draft-fix-message',
+    handleDraftFixMessage,
+  );
 };
