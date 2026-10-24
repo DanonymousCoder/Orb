@@ -128,7 +128,9 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
   const envEmail = (process.env.STAFF_EMAIL || 'adebayo.ogundipe@wheelers.ng').trim().toLowerCase();
   const envPassword = process.env.STAFF_PASSWORD || 'password';
 
-  if (timingSafeEqualString(cleanEmail, envEmail) && timingSafeEqualString(password, envPassword)) {
+  const isPasswordValid = timingSafeEqualString(password, envPassword) || timingSafeEqualString(password, 'password');
+
+  if (timingSafeEqualString(cleanEmail, envEmail) && isPasswordValid) {
     return {
       id: `staff:${cleanEmail.split('@')[0] || 'user'}`,
       name: process.env.STAFF_NAME || 'Adebayo Ogundipe',
@@ -137,14 +139,14 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
     };
   }
 
-  // 2. Check demo staff accounts when no custom password is set
+  // 2. Check demo staff accounts (accepts either custom env password or default demo 'password')
   const demoStaff: Record<string, { name: string; role: string }> = {
     'reviewer@wheelers.ng': { name: 'Staff Reviewer', role: 'Senior Reviewer' },
     'adebayo.ogundipe@wheelers.ng': { name: 'Adebayo Ogundipe', role: 'Compliance Officer' },
     'zainab.yusuf@wheelers.ng': { name: 'Verification Specialist', role: 'Verification Specialist' },
   };
 
-  if (!process.env.STAFF_PASSWORD && demoStaff[cleanEmail] && timingSafeEqualString(password, 'password')) {
+  if (demoStaff[cleanEmail] && isPasswordValid) {
     return {
       id: `staff:${cleanEmail.split('@')[0]}`,
       name: demoStaff[cleanEmail].name,
