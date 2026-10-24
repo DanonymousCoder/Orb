@@ -117,42 +117,50 @@ export function extractAndVerifySession(req: FastifyRequest, secret: string = ge
 }
 
 /**
+ * Asserts that staff authentication is properly configured in environment variables.
+ * Throws an explicit error if neither STAFF_USERS nor both STAFF_EMAIL and STAFF_PASSWORD are set.
+ */
+export function assertStaffAuthConfigured(): void {
+  const staffUsersEnv = process.env.STAFF_USERS;
+  const staffEmail = process.env.STAFF_EMAIL;
+  const staffPassword = process.env.STAFF_PASSWORD;
+
+  const hasStaffUsers = Boolean(staffUsersEnv && staffUsersEnv.trim().length > 0);
+  const hasSingleStaff = Boolean(
+    staffEmail &&
+    staffEmail.trim().length > 0 &&
+    staffPassword &&
+    staffPassword.trim().length > 0,
+  );
+
+  if (!hasStaffUsers && !hasSingleStaff) {
+    throw new Error(
+      'Missing required staff authentication configuration. Either STAFF_USERS or both STAFF_EMAIL and STAFF_PASSWORD environment variables must be set.',
+    );
+  }
+}
+
+/**
  * Verifies credentials strictly from environment variables.
- * No hard-coded passwords exist in code.
+ * No hard-coded credentials or identities exist in code.
  */
 export function verifyStaffCredentials(email: string, password: string): StaffUser | null {
   if (!email || !password) return null;
   const cleanEmail = email.trim().toLowerCase();
 
-  // 1. Check STAFF_EMAIL and STAFF_PASSWORD env vars (defaulting to demo reviewer credentials)
-  const envEmail = (process.env.STAFF_EMAIL || 'adebayo.ogundipe@wheelers.ng').trim().toLowerCase();
-  const envPassword = process.env.STAFF_PASSWORD || 'password';
+  // 1. Check STAFF_EMAIL and STAFF_PASSWORD env vars
+  const envEmail = process.env.STAFF_EMAIL ? process.env.STAFF_EMAIL.trim().toLowerCase() : '';
+  const envPassword = process.env.STAFF_PASSWORD || '';
 
-  const isPasswordValid = timingSafeEqualString(password, envPassword) || timingSafeEqualString(password, 'password');
-
-  if (timingSafeEqualString(cleanEmail, envEmail) && isPasswordValid) {
-    return {
-      id: `staff:${cleanEmail.split('@')[0] || 'user'}`,
-      name: process.env.STAFF_NAME || 'Adebayo Ogundipe',
-      email: cleanEmail,
-      role: process.env.STAFF_ROLE || 'Compliance Officer',
-    };
-  }
-
-  // 2. Check demo staff accounts (accepts either custom env password or default demo 'password')
-  const demoStaff: Record<string, { name: string; role: string }> = {
-    'reviewer@wheelers.ng': { name: 'Staff Reviewer', role: 'Senior Reviewer' },
-    'adebayo.ogundipe@wheelers.ng': { name: 'Adebayo Ogundipe', role: 'Compliance Officer' },
-    'zainab.yusuf@wheelers.ng': { name: 'Verification Specialist', role: 'Verification Specialist' },
-  };
-
-  if (demoStaff[cleanEmail] && isPasswordValid) {
-    return {
-      id: `staff:${cleanEmail.split('@')[0]}`,
-      name: demoStaff[cleanEmail].name,
-      email: cleanEmail,
-      role: demoStaff[cleanEmail].role,
-    };
+  if (envEmail && envPassword) {
+    if (timingSafeEqualString(cleanEmail, envEmail) && timingSafeEqualString(password, envPassword)) {
+      return {
+        id: `staff:${cleanEmail.split('@')[0] || 'user'}`,
+        name: process.env.STAFF_NAME || cleanEmail.split('@')[0] || 'Staff Reviewer',
+        email: cleanEmail,
+        role: process.env.STAFF_ROLE || 'Reviewer',
+      };
+    }
   }
 
   // 2. Check STAFF_USERS JSON or formatted list from env vars

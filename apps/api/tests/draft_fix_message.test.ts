@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import { buildApp } from '../src/app.js';
-import { signSession } from '../src/auth/session.js';
+import { signSession, assertStaffAuthConfigured } from '../src/auth/session.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 import {
@@ -126,30 +126,22 @@ describe('Draft Fix Message & Staff Authentication Endpoint Tests', () => {
     expect(body.message).toContain('re-upload');
   });
 
-  it('allows staff signin with mock credentials even if env vars are unset (Cloud Run resilience)', async () => {
+  it('refuses to start and throws clear error when no staff credentials are configured in environment', () => {
+    const savedEmail = process.env.STAFF_EMAIL;
     const savedPassword = process.env.STAFF_PASSWORD;
-    const savedSecret = process.env.SESSION_SECRET;
+    const savedUsers = process.env.STAFF_USERS;
     try {
+      delete process.env.STAFF_EMAIL;
       delete process.env.STAFF_PASSWORD;
-      delete process.env.SESSION_SECRET;
+      delete process.env.STAFF_USERS;
 
-      const res = await app.inject({
-        method: 'POST',
-        url: '/auth/login',
-        payload: {
-          email: 'adebayo.ogundipe@wheelers.ng',
-          password: 'password',
-        },
-      });
-
-      expect(res.statusCode).toBe(200);
-      const json = res.json();
-      expect(json.success).toBe(true);
-      expect(json.user.email).toBe('adebayo.ogundipe@wheelers.ng');
-      expect(json.token).toBeDefined();
+      expect(() => {
+        assertStaffAuthConfigured();
+      }).toThrow(/Missing required staff authentication configuration/);
     } finally {
+      if (savedEmail !== undefined) process.env.STAFF_EMAIL = savedEmail;
       if (savedPassword !== undefined) process.env.STAFF_PASSWORD = savedPassword;
-      if (savedSecret !== undefined) process.env.SESSION_SECRET = savedSecret;
+      if (savedUsers !== undefined) process.env.STAFF_USERS = savedUsers;
     }
   });
 });

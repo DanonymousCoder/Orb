@@ -22,7 +22,6 @@ import { getObjectStorage, StorageError } from '../providers/storage.js';
 import { findMissingDocuments, runVerification } from '../orchestration/index.js';
 import { extractAndVerifySession } from '../auth/session.js';
 import { createRateLimiter } from '../auth/rate-limit.js';
-import { SAMPLE_APPLICATIONS } from '../fixtures/applicants.js';
 import { draftFixMessage } from '../services/draft-fix.js';
 
 const validateRateLimiter = createRateLimiter({
@@ -52,10 +51,8 @@ const submitRateLimiter = createRateLimiter({
   message: 'Too many submission requests. Please wait a moment and try again.',
 });
 
-// In-memory application store initialized with sample mock applications for reviews
-const applicationStore: Map<string, Application> = new Map(
-  SAMPLE_APPLICATIONS.map((app) => [app.id, { ...app }]),
-);
+// In-memory application store (empty on fresh start; seeded only via tests)
+const applicationStore: Map<string, Application> = new Map();
 
 /**
  * Test helper: seed fixture applications for tests only. Never used at runtime.
