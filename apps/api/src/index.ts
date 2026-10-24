@@ -7,6 +7,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
 import { buildApp } from './app.js';
 import { getObjectStorage } from './providers/storage.js';
+import { assertStaffAuthConfigured } from './auth/session.js';
 
 const port = Number(process.env.PORT) || 3001;
 const host = '0.0.0.0'; // Target Cloud Run requirements
@@ -15,6 +16,7 @@ const app = buildApp();
 
 async function start() {
   try {
+    assertStaffAuthConfigured();
     await app.listen({ port, host });
     app.log.info(`🚀 Orb Fastify API service listening on http://${host}:${port}`);
 

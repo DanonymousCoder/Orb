@@ -21,8 +21,8 @@ import {
   Info,
   CheckCircle2,
   History,
-  Eye,
   RefreshCw,
+  Copy,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application, CheckResult } from '@orb/shared';
@@ -65,11 +65,40 @@ function ApplicationDetailContent() {
   const [isFixModalOpen, setIsFixModalOpen] = useState(false);
   const [decisionRecorded, setDecisionRecorded] = useState<string | null>(null);
 
+  // Draft fix message state
+  const [draftMessage, setDraftMessage] = useState<string>('');
+  const [draftSource, setDraftSource] = useState<'ai' | 'template' | null>(null);
+  const [isDrafting, setIsDrafting] = useState<boolean>(false);
+  const [isCopied, setIsCopied] = useState<boolean>(false);
+
+  const loadDraftFixMessage = useCallback(async () => {
+    setIsDrafting(true);
+    try {
+      const res = await orbApiClient.draftFixMessage(id);
+      setDraftMessage(res.message);
+      setDraftSource(res.source);
+    } catch {
+      const firstName = appData?.applicant?.fullName?.split(' ')[0] || 'driver';
+      setDraftMessage(
+        `Hi ${firstName},\n\nThanks for sending your documents. Please re-upload clear, valid copies of the requested items so we can complete your review.\n\nThank you!`,
+      );
+      setDraftSource('template');
+    } finally {
+      setIsDrafting(false);
+    }
+  }, [id, appData?.applicant?.fullName]);
+
   useEffect(() => {
     if (searchParams?.get('fix') === 'true') {
       setIsFixModalOpen(true);
     }
   }, [searchParams]);
+
+  useEffect(() => {
+    if (isFixModalOpen && !draftMessage) {
+      loadDraftFixMessage();
+    }
+  }, [isFixModalOpen, draftMessage, loadDraftFixMessage]);
 
   // Editable fields state
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
@@ -169,8 +198,9 @@ function ApplicationDetailContent() {
     setIsSubmittingDecision(true);
     try {
       const selectedDocNames = Object.keys(reuploadDocs).filter((k) => reuploadDocs[k]);
-      const fixNote = reviewNote.trim()
-        ? `${reviewNote} (Requested re-upload: ${selectedDocNames.join(', ')})`
+      const baseNote = draftMessage.trim() || reviewNote.trim();
+      const fixNote = baseNote
+        ? `${baseNote}${selectedDocNames.length > 0 ? ` (Requested re-upload: ${selectedDocNames.join(', ')})` : ''}`
         : `Requested re-upload of: ${selectedDocNames.join(', ')}`;
       await orbApiClient.submitDecision(id, 'needs_fix', fixNote, reviewerName);
     } catch {
@@ -757,46 +787,68 @@ function ApplicationDetailContent() {
               {/* Right Column: Live Message Preview */}
               <div className="md:col-span-7 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-900">Message preview</span>
-                  <span className="text-slate-400 flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>What the driver will see</span>
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-900">Driver message</span>
+                    {draftSource && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          draftSource === 'ai'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {draftSource === 'ai' ? 'AI-drafted' : 'Template'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadDraftFixMessage()}
+                      disabled={isDrafting}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isDrafting ? 'animate-spin' : ''}`} />
+                      <span>{isDrafting ? 'Drafting...' : 'Redraft'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (draftMessage) {
+                          navigator.clipboard.writeText(draftMessage);
+                          setIsCopied(true);
+                          setTimeout(() => setIsCopied(false), 2000);
+                        }
+                      }}
+                      disabled={!draftMessage}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#075E57] hover:bg-[#054843] text-white text-[11px] font-medium transition-colors disabled:opacity-50"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{isCopied ? 'Copied!' : 'Copy'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Message Container Card */}
-                <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs text-slate-700 space-y-3 leading-relaxed">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-700 uppercase">
-                    <Building2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>WHEELERS LAGOS</span>
+                <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm text-xs text-slate-700 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center gap-1.5 font-bold tracking-wider text-slate-700 uppercase">
+                      <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>WHATSAPP MESSAGE</span>
+                    </div>
+                    <span className="text-[11px] text-slate-400">Editable before sending</span>
                   </div>
 
-                  <h4 className="text-sm font-bold text-slate-900">
-                    A couple of documents need a fix
-                  </h4>
+                  <textarea
+                    value={draftMessage}
+                    onChange={(e) => setDraftMessage(e.target.value)}
+                    rows={8}
+                    className="w-full text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-[#075E57] focus:bg-white leading-relaxed resize-y font-normal"
+                    placeholder="Drafting message..."
+                  />
 
-                  <p>Hi {nameParts[0] || applicantName},</p>
-
-                  <p>
-                    Thanks for sending your documents. Please re-upload the following so we can
-                    continue reviewing application {id}:
-                  </p>
-
-                  <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                    {Object.entries(reuploadDocs)
-                      .filter(([, checked]) => checked)
-                      .map(([docName], idx) => (
-                        <p key={docName}>
-                          <span className="font-semibold text-slate-900">{idx + 1}. {docName}</span> — Please upload a clear, current and valid copy of this document.
-                        </p>
-                      ))}
-                    {selectedCount === 0 && (
-                      <p className="text-slate-400 italic">Select documents requiring re-upload above.</p>
-                    )}
-                  </div>
-
-                  <p className="text-slate-500">
-                    Your other documents are accepted. Thank you for helping us complete your review.
+                  <p className="text-[11px] text-slate-400">
+                    Source: <strong className="text-slate-600">{draftSource === 'ai' ? 'AI (Gemini)' : 'Deterministic template'}</strong>. Review and copy to WhatsApp.
                   </p>
                 </div>
               </div>

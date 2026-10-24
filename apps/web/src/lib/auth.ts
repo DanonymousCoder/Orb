@@ -4,17 +4,8 @@ import { STAFF_SESSION_COOKIE } from '@orb/shared';
 export type { StaffUser };
 export { STAFF_SESSION_COOKIE };
 
-export const KNOWN_STAFF: Record<string, { name: string; role: string }> = {
-  'reviewer@wheelers.ng': { name: 'Staff Reviewer', role: 'Senior Reviewer' },
-  'adebayo.ogundipe@wheelers.ng': { name: 'Adebayo Ogundipe', role: 'Compliance Officer' },
-  'zainab.yusuf@wheelers.ng': { name: 'Verification Specialist', role: 'Verification Specialist' },
-};
-
 export function deriveNameFromEmail(email: string): string {
   const trimmed = email.trim().toLowerCase();
-  if (KNOWN_STAFF[trimmed]) {
-    return KNOWN_STAFF[trimmed].name;
-  }
   const local = trimmed.split('@')[0] || '';
   const parts = local.split(/[._-]/).filter(Boolean);
   if (parts.length >= 2) {

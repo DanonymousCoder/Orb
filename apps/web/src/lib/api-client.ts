@@ -236,4 +236,16 @@ export const orbApiClient = {
       }
     }
   },
+
+  /**
+   * Request an AI or template drafted fix message for the driver.
+   */
+  async draftFixMessage(
+    applicationId: string,
+  ): Promise<{ message: string; source: 'ai' | 'template' }> {
+    return request<{ message: string; source: 'ai' | 'template' }>(
+      `/review/applications/${encodeURIComponent(applicationId)}/draft-fix-message`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+  },
 };
