@@ -5,9 +5,6 @@ import { StaffUser, STAFF_SESSION_COOKIE } from '@orb/shared';
 export function getSessionSecret(): string {
   const secret = process.env.SESSION_SECRET;
   if (!secret) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('SESSION_SECRET environment variable is required in production');
-    }
     return 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
   }
   return secret;
@@ -127,16 +124,32 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
   if (!email || !password) return null;
   const cleanEmail = email.trim().toLowerCase();
 
-  // 1. Check STAFF_EMAIL and STAFF_PASSWORD env vars
+  // 1. Check STAFF_EMAIL and STAFF_PASSWORD env vars (defaulting to demo reviewer credentials)
   const envEmail = (process.env.STAFF_EMAIL || 'adebayo.ogundipe@wheelers.ng').trim().toLowerCase();
-  const envPassword = process.env.STAFF_PASSWORD;
+  const envPassword = process.env.STAFF_PASSWORD || 'password';
 
-  if (envPassword && timingSafeEqualString(cleanEmail, envEmail) && timingSafeEqualString(password, envPassword)) {
+  if (timingSafeEqualString(cleanEmail, envEmail) && timingSafeEqualString(password, envPassword)) {
     return {
       id: `staff:${cleanEmail.split('@')[0] || 'user'}`,
       name: process.env.STAFF_NAME || 'Adebayo Ogundipe',
       email: cleanEmail,
       role: process.env.STAFF_ROLE || 'Compliance Officer',
+    };
+  }
+
+  // 2. Check demo staff accounts when no custom password is set
+  const demoStaff: Record<string, { name: string; role: string }> = {
+    'reviewer@wheelers.ng': { name: 'Staff Reviewer', role: 'Senior Reviewer' },
+    'adebayo.ogundipe@wheelers.ng': { name: 'Adebayo Ogundipe', role: 'Compliance Officer' },
+    'zainab.yusuf@wheelers.ng': { name: 'Verification Specialist', role: 'Verification Specialist' },
+  };
+
+  if (!process.env.STAFF_PASSWORD && demoStaff[cleanEmail] && timingSafeEqualString(password, 'password')) {
+    return {
+      id: `staff:${cleanEmail.split('@')[0]}`,
+      name: demoStaff[cleanEmail].name,
+      email: cleanEmail,
+      role: demoStaff[cleanEmail].role,
     };
   }
 

@@ -145,9 +145,30 @@ function StaffSignInContent() {
           <h2 className="text-3xl font-bold tracking-tight text-slate-900 mb-2">
             Welcome back
           </h2>
-          <p className="text-slate-500 text-sm mb-8">
+          <p className="text-slate-500 text-sm mb-6">
             Sign in to review {displayName} {applicantLabel} applications.
           </p>
+
+          {/* Demo reviewer credentials badge / quick-fill */}
+          <div className="mb-6 p-3.5 rounded-xl bg-teal-50/70 border border-teal-100 flex items-center justify-between text-xs">
+            <div className="text-slate-600 leading-relaxed">
+              <span className="font-semibold text-slate-800">Demo staff account:</span>
+              <br />
+              <span className="font-mono text-[11px] text-teal-900 font-medium">adebayo.ogundipe@wheelers.ng</span>
+              <span className="mx-1 text-slate-400">/</span>
+              <span className="font-mono text-[11px] text-teal-900 font-medium">password</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEmail('adebayo.ogundipe@wheelers.ng');
+                setPassword('password');
+              }}
+              className="ml-3 px-3 py-1.5 rounded-lg bg-[#075E57] hover:bg-[#054843] active:bg-[#043d39] text-white text-[11px] font-semibold transition-colors shrink-0 shadow-sm"
+            >
+              Fill demo
+            </button>
+          </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {errorMessage && (
