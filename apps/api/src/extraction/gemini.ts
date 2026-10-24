@@ -291,6 +291,10 @@ async function extractWithGemini(
     try {
       response = await request();
     } catch (err) {
+      console.error(
+        `[Gemini Extraction Error attempt ${attempt}]:`,
+        err instanceof Error ? err.message : String(err),
+      );
       if (attempt >= maxAttempts || !isRetryable(err)) {
         throw new ExtractionError('provider', 'could not read, please retake');
       }
