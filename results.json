@@ -1,11 +1,11 @@
 {
-  "timestamp": "2026-10-23T11:51:12.491Z",
-  "apiMode": "http",
+  "timestamp": "2026-10-24T05:50:39.152Z",
+  "apiMode": "in-process",
   "total": 3,
   "passed": 0,
   "failed": 3,
   "successRate": 0,
-  "durationMs": 15,
+  "durationMs": 14,
   "results": [
     {
       "index": 1,
@@ -16,7 +16,7 @@
       "actualOutcome": "placeholder_pending",
       "expectedFlags": [],
       "actualFlags": [],
-      "timeTakenMs": 7,
+      "timeTakenMs": 12,
       "match": false
     },
     {
@@ -28,7 +28,7 @@
       "actualOutcome": "placeholder_pending",
       "expectedFlags": [],
       "actualFlags": [],
-      "timeTakenMs": 3,
+      "timeTakenMs": 1,
       "match": false
     },
     {
@@ -40,7 +40,7 @@
       "actualOutcome": "placeholder_pending",
       "expectedFlags": [],
       "actualFlags": [],
-      "timeTakenMs": 5,
+      "timeTakenMs": 1,
       "match": false
     }
   ]

@@ -437,6 +437,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       extractedFields = await extractFields(imageBuffer, type, { mimeType: storedMime });
     } catch (err) {
       if (err instanceof ExtractionError) {
+        req.log.warn({ err, code: err.code }, `Document extraction failed: ${err.message}`);
         if (err.code === 'input') return reply.badRequest(err.message);
         // Live extraction failed: mark document clearly as unreadable, never invented fields
         const unreadableDoc: Document = {
