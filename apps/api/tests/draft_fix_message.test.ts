@@ -71,7 +71,7 @@ describe('Draft Fix Message & Staff Authentication Endpoint Tests', () => {
 
     // 1. Assert prompt contains NO image (only text prompt content)
     expect(capturedParams).not.toBeNull();
-    const contents = (capturedParams as GenerateContentParameters).contents;
+    const contents = capturedParams!.contents;
     expect(Array.isArray(contents)).toBe(true);
 
     const contentsJson = JSON.stringify(contents);
