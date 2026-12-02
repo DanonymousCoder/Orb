@@ -23,7 +23,7 @@ Orb is designed around strict separation of concerns:
    ├─ checkNameConsistency (transposed token & partial overlap matching)
    ├─ checkPlateConsistency (Nigerian plate normalization & validation)
    ├─ checkAgainstProvider (mocked registry matching)
-   └─ detectReusedImage (Hamming distance perceptual hash comparison)
+   └─ detectReusedImage (server-computed file digest and perceptual hash)
               │
               ├────────────────────────┐
               ▼                        ▼
@@ -45,12 +45,12 @@ Orb is designed around strict separation of concerns:
 
 1. **Wheelers (`wheelers`)**:
    - Focus: Commercial fleet mobility.
-   - Required Documents: Driver's Licence, Vehicle Registration Papers, Third-Party/Comprehensive Insurance.
+   - Required Documents: Hackney Permit, VIO Inspection Certificate.
    - Expiry Warning Window: 30 days.
-   - Specific Checks: Name consistency across all documents, plate number match on vehicle papers and insurance, valid insurance policy.
+   - Specific Checks: Name consistency, plate number match, expiry, image reuse, read confidence.
 
 2. **Bux (`bux`)**:
    - Focus: Express transit & delivery haulage.
    - Required Documents: Driver's Licence, Vehicle Registration Papers.
    - Expiry Warning Window: 14 days.
-   - Specific Checks: Name consistency, plate number match, expiry checks.
+   - Specific Checks: Name consistency, plate number match, expiry, registry lookup, image reuse, read confidence.
