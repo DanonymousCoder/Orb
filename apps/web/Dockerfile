@@ -3,7 +3,7 @@
 # Multi-stage production build using pnpm workspaces
 # API_ORIGIN is baked into the Next.js /api/* rewrites at build time and kept
 # in the runtime environment.
-# SESSION_SECRET must be supplied at runtime and match the API's.
+# Sessions are checked by calling the API, so no signing secret is needed here.
 # ==============================================================================
 
 FROM node:22-alpine AS base
@@ -25,7 +25,7 @@ COPY packages/config/package.json ./packages/config/
 COPY apps/web/package.json ./apps/web/
 
 # Install all workspace dependencies
-RUN pnpm install --frozen-lockfile=false
+RUN pnpm install --frozen-lockfile
 
 # Copy sources
 COPY packages/shared/ ./packages/shared/
@@ -42,6 +42,9 @@ RUN pnpm --filter @orb/shared build
 RUN pnpm --filter @orb/config build
 RUN pnpm --filter @orb/web build
 
+# Reinstall without development dependencies for the runtime image
+RUN CI=true pnpm install --frozen-lockfile --prod --ignore-scripts
+
 # ------------------------------------------------------------------------------
 # Stage 2: Production Runner
 # ------------------------------------------------------------------------------
@@ -49,7 +52,7 @@ FROM base AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8080
-# next start reloads next.config.ts, which requires API_ORIGIN, and server-side
+# next start reloads next.config.mjs, which requires API_ORIGIN, and server-side
 # fetches read it too, so it is needed at runtime as well as build time.
 ARG API_ORIGIN
 ENV API_ORIGIN=$API_ORIGIN
