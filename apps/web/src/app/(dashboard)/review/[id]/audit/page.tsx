@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application, AuditEvent } from '@orb/shared';
-import { getStaffSession, StaffUser } from '@/lib/auth';
 import { formatDate, formatDateTime, formatTime } from '@/lib/format';
 import { DOCUMENT_TYPE_LABELS } from '@orb/shared';
 
@@ -185,17 +184,15 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
 export default function ApplicationAuditLogPage() {
   const params = useParams();
   const id = (params?.id as string) || '';
-  const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [appData, setAppData] = useState<Application | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
 
   useEffect(() => {
-    setStaffUser(getStaffSession());
-  }, []);
-
-  useEffect(() => {
     let isMounted = true;
     async function fetchAudit() {
+      setLoadError(null);
       try {
         const app = await orbApiClient.getApplication(id);
         if (isMounted && app) {
@@ -207,9 +204,9 @@ export default function ApplicationAuditLogPage() {
             setTimelineEvents([]);
           }
         }
-      } catch {
+      } catch (err) {
         if (isMounted) {
-          setTimelineEvents([]);
+          setLoadError(err instanceof Error ? err.message : 'The audit log could not be loaded');
         }
       }
     }
@@ -217,7 +214,7 @@ export default function ApplicationAuditLogPage() {
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, attempt]);
 
   const applicantName = appData?.applicant?.fullName || '—';
   const parts = applicantName === '—' ? [] : applicantName.split(/\s+/);
@@ -242,7 +239,38 @@ export default function ApplicationAuditLogPage() {
   const latestDecisionEvent = appData?.auditLog
     ? [...appData.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED')
     : null;
-  const latestReviewer = latestDecisionEvent?.actor || appData?.reviewedBy || staffUser?.name || 'Staff Reviewer';
+  // Only a recorded decision names a reviewer
+  const latestReviewer = latestDecisionEvent?.actor || appData?.reviewedBy;
+
+  // Never draw placeholder statuses for a record that has not been read
+  if (!appData) {
+    return (
+      <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-5">
+        <Link
+          href="/review"
+          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-[#075E57]"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Applications</span>
+        </Link>
+        {loadError ? (
+          <div role="alert" className="p-6 rounded-2xl bg-rose-50 border border-rose-200 space-y-2">
+            <h1 className="text-sm font-semibold text-rose-900">Failed to load the audit log</h1>
+            <p className="text-xs text-rose-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setAttempt((n) => n + 1)}
+              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">Loading audit log...</p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-6">
@@ -439,11 +467,11 @@ export default function ApplicationAuditLogPage() {
             </div>
 
             <p className="text-xs text-slate-600">
-              {appData?.decisionNote || (statusDisplay === 'Cleared' ? 'Approved by staff reviewer.' : statusDisplay === 'Rejected' ? 'Application rejected.' : 'Review in progress or corrections requested.')}
+              {appData?.decisionNote || (statusDisplay === 'Cleared' ? 'Approved by staff reviewer.' : statusDisplay === 'Rejected' ? 'Application rejected.' : 'No decision has been recorded yet.')}
             </p>
 
             <div className="space-y-0.5 pt-1">
-              <p className="text-xs font-semibold text-slate-900">{latestReviewer}</p>
+              <p className="text-xs font-semibold text-slate-900">{latestReviewer ?? 'No reviewer yet'}</p>
               <p className="text-[11px] text-slate-400">
                 {appData?.reviewedAt ? `${formatDateTime(appData.reviewedAt)} WAT` : '—'}
               </p>

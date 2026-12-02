@@ -90,8 +90,10 @@ pnpm run dev
 For live demos, pitch presentations, or production-like stability without file watchers restarting servers:
 
 ```bash
-pnpm demo
+API_ORIGIN=http://localhost:3001 pnpm demo
 ```
+
+The web production build needs `API_ORIGIN`; the same applies to `pnpm run build`.
 
 This compiles every package and application, starts the API service directly with Node (`node dist/index.js`), and runs the web app with `next start`. File saves will never restart the server or discard in-memory session and review state.
 

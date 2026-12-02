@@ -99,11 +99,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Full Name */}
           <div className="space-y-1.5">
-            <label className="block text-[15px] font-normal text-slate-800">
+            <label htmlFor="applicant-name" className="block text-[15px] font-normal text-slate-800">
               Full name
             </label>
             <input
               type="text"
+              id="applicant-name"
+              maxLength={120}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               readOnly={nameLocked}
@@ -114,11 +116,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
 
           {/* Phone Number */}
           <div className="space-y-1.5">
-            <label className="block text-[15px] font-normal text-slate-800">
+            <label htmlFor="applicant-phone" className="block text-[15px] font-normal text-slate-800">
               Phone number
             </label>
             <input
               type="tel"
+              id="applicant-phone"
+              maxLength={40}
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
               placeholder="+234 803 456 7890"
@@ -131,11 +135,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
 
           {/* Vehicle Plate Number */}
           <div className="space-y-1.5">
-            <label className="block text-[15px] font-normal text-slate-800">
+            <label htmlFor="applicant-plate" className="block text-[15px] font-normal text-slate-800">
               Vehicle plate number
             </label>
             <input
               type="text"
+              id="applicant-plate"
+              maxLength={20}
               value={plateNumber}
               onChange={(e) => setPlateNumber(e.target.value)}
               readOnly={plateLocked}
@@ -147,11 +153,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
           {/* Vehicle Make & Year */}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="block text-[15px] font-normal text-slate-800">
+              <label htmlFor="applicant-make" className="block text-[15px] font-normal text-slate-800">
                 Vehicle make
               </label>
               <input
                 type="text"
+                id="applicant-make"
+                maxLength={100}
                 value={vehicleMake}
                 onChange={(e) => setVehicleMake(e.target.value)}
                 placeholder="e.g. Toyota"
@@ -159,11 +167,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="block text-[15px] font-normal text-slate-800">
+              <label htmlFor="applicant-year" className="block text-[15px] font-normal text-slate-800">
                 Year
               </label>
               <input
                 type="text"
+                id="applicant-year"
+                maxLength={100}
                 value={vehicleYear}
                 onChange={(e) => setVehicleYear(e.target.value)}
                 placeholder="e.g. 2018"
@@ -174,11 +184,13 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
 
           {/* City */}
           <div className="space-y-1.5">
-            <label className="block text-[15px] font-normal text-slate-800">
+            <label htmlFor="applicant-city" className="block text-[15px] font-normal text-slate-800">
               Operating city
             </label>
             <input
               type="text"
+              id="applicant-city"
+              maxLength={100}
               value={city}
               onChange={(e) => setCity(e.target.value)}
               placeholder="e.g. Lagos"
@@ -187,12 +199,18 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
           </div>
 
           {/* Consent Checkbox */}
-          <div
-            onClick={() => setAgreed(!agreed)}
-            className="flex items-start gap-3.5 pt-2 cursor-pointer select-none group"
+          <label
+            className="relative flex items-start gap-3.5 pt-2 cursor-pointer select-none group"
           >
+            <input
+              type="checkbox"
+              checked={agreed}
+              onChange={(e) => setAgreed(e.target.checked)}
+              className="peer sr-only"
+            />
             <div
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+              aria-hidden="true"
+              className={`peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#075E57] w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
                 agreed
                   ? 'bg-[#075E57] text-white'
                   : 'border-2 border-slate-300 bg-white group-hover:border-slate-400'
@@ -200,10 +218,10 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
             >
               {agreed && <Check className="w-4 h-4 stroke-[2.5]" />}
             </div>
-            <p className="text-[14px] text-slate-800 leading-snug">
+            <span className="text-[14px] text-slate-800 leading-snug">
               I agree to Orb verifying my documents and sharing the result with {partnerName}.
-            </p>
-          </div>
+            </span>
+          </label>
         </form>
 
         {/* Information Panel: Verifying for Wheelers */}
