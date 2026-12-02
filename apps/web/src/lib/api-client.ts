@@ -70,6 +70,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     } catch {
       // ignore
     }
+    // A reviewer whose session has ended is sent to sign in, then brought back
+    if (response.status === 401 && typeof window !== 'undefined') {
+      const { pathname } = window.location;
+      if (pathname === '/review' || pathname.startsWith('/review/')) {
+        clearStaffSession();
+        window.location.assign(`/signin?redirect=${encodeURIComponent(pathname)}`);
+      }
+    }
     throw new ApiError(response.status, message);
   }
 

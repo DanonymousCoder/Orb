@@ -173,7 +173,7 @@ export const ScreenReviewSubmit: React.FC<ScreenReviewSubmitProps> = ({
                   className="p-3.5 flex items-center justify-between gap-3 text-[14.5px]"
                 >
                   <div className="min-w-0 flex items-center gap-2">
-                    <span className="text-slate-900 font-medium truncate">{doc.label}</span>
+                    <span className="text-slate-900 font-medium">{doc.label}</span>
                     {doc.required ? (
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
                         Required
@@ -192,12 +192,18 @@ export const ScreenReviewSubmit: React.FC<ScreenReviewSubmitProps> = ({
         </div>
 
         {/* Confirmation Checkbox (Unticked by default) */}
-        <div
-          onClick={() => setConfirmed(!confirmed)}
-          className="flex items-start gap-3.5 pt-1 cursor-pointer select-none group"
+        <label
+          className="relative flex items-start gap-3.5 pt-1 cursor-pointer select-none group"
         >
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(e) => setConfirmed(e.target.checked)}
+            className="peer sr-only"
+          />
           <div
-            className={`w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+            aria-hidden="true"
+            className={`peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#075E57] w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
               confirmed
                 ? 'bg-[#075E57] text-white'
                 : 'border-2 border-slate-300 bg-white group-hover:border-slate-400'
@@ -205,11 +211,11 @@ export const ScreenReviewSubmit: React.FC<ScreenReviewSubmitProps> = ({
           >
             {confirmed && <Check className="w-4 h-4 stroke-[2.5]" />}
           </div>
-          <p className="text-[13.5px] text-slate-800 leading-snug">
+          <span className="text-[13.5px] text-slate-800 leading-snug">
             I confirm these documents are mine and the details are correct. I authorise verification
             for {partnerName}.
-          </p>
-        </div>
+          </span>
+        </label>
       </div>
 
       {/* Sticky Bottom Actions */}

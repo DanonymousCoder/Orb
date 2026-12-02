@@ -136,7 +136,7 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
             Document checklist
           </h1>
           <p className="text-[15px] text-slate-500 font-normal">
-            {applicantName} · {plateNumber}
+            {[applicantName, plateNumber].filter(Boolean).join(' · ')}
           </p>
         </div>
 
@@ -174,10 +174,11 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
             const isRequired = doc.required !== false;
 
             return (
-              <div
+              <button
+                type="button"
                 key={doc.id}
                 onClick={() => onSelectDocument?.(doc.id)}
-                className={`p-4 rounded-[12px] border transition-all cursor-pointer flex items-center justify-between gap-3 group active:scale-[0.99] ${
+                className={`w-full text-left p-4 rounded-[12px] border transition-all cursor-pointer flex items-center justify-between gap-3 group active:scale-[0.99] ${
                   isNeedsFix
                     ? 'border-[#FCD34D] bg-[#FFFDF5]/60 hover:bg-[#FFFDF5]'
                     : 'border-slate-200/90 bg-white hover:border-slate-300'
@@ -188,8 +189,8 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
                   {renderIcon(doc.iconType, doc.status)}
 
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-[15.5px] font-medium text-slate-900 leading-none truncate">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[15.5px] font-medium text-slate-900 leading-snug">
                         {doc.title}
                       </p>
                       <span
@@ -212,7 +213,7 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
                 <div className="shrink-0 text-slate-400 group-hover:text-slate-600 transition-colors">
                   <ChevronRight className="w-5 h-5" strokeWidth={1.8} />
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>

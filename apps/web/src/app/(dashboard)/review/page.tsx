@@ -9,13 +9,10 @@ import {
   Flag,
   Calendar,
   Search,
-  SlidersHorizontal,
   ArrowUpRight,
   ShieldAlert,
   AlertTriangle,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   CheckCircle2,
   XCircle,
@@ -580,6 +577,7 @@ export default function ApplicationReviewQueuePage() {
               <input
                 type="text"
                 placeholder="Search name, plate or application"
+                aria-label="Search applications"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full h-9 pl-9 pr-3.5 rounded-lg border border-slate-200 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#075E57] focus:border-[#075E57]"
@@ -596,14 +594,6 @@ export default function ApplicationReviewQueuePage() {
             >
               <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isLoading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Refresh</span>
-            </button>
-
-            <button
-              type="button"
-              className="h-9 px-3 rounded-lg border border-slate-200 hover:border-slate-300 bg-white text-xs font-medium text-slate-700 flex items-center gap-1.5 transition-colors shrink-0"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-              <span>Filters</span>
             </button>
           </div>
         </div>
@@ -814,31 +804,6 @@ export default function ApplicationReviewQueuePage() {
         <div className="p-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-100 text-xs text-slate-500">
           <div>Showing {filteredItems.length} application{filteredItems.length === 1 ? '' : 's'}</div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center gap-1 transition-colors text-xs font-medium"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Previous</span>
-            </button>
-
-            <span className="w-7 h-7 rounded-md bg-[#EDF6F4] text-[#075E57] font-semibold flex items-center justify-center">
-              1
-            </span>
-
-            <span className="text-slate-400">
-              of {Math.max(1, Math.ceil(filteredItems.length / 20))}
-            </span>
-
-            <button
-              type="button"
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center gap-1 transition-colors text-xs font-medium"
-            >
-              <span>Next</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
       </div>
 
@@ -978,6 +943,8 @@ export default function ApplicationReviewQueuePage() {
                       type="text"
                       required
                       placeholder="e.g. Babatunde Balogun"
+                      aria-label="Applicant full name"
+                      maxLength={120}
                       value={inviteFullName}
                       onChange={(e) => setInviteFullName(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"
@@ -992,6 +959,8 @@ export default function ApplicationReviewQueuePage() {
                       type="tel"
                       required
                       placeholder="e.g. +234 803 123 4567"
+                      aria-label="Applicant phone number"
+                      maxLength={40}
                       value={invitePhone}
                       onChange={(e) => setInvitePhone(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"
@@ -1005,6 +974,8 @@ export default function ApplicationReviewQueuePage() {
                     <input
                       type="text"
                       placeholder="e.g. LAG-402-AA"
+                      aria-label="Vehicle plate number"
+                      maxLength={20}
                       value={invitePlate}
                       onChange={(e) => setInvitePlate(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57]"

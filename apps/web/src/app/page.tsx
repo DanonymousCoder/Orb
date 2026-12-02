@@ -11,7 +11,7 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
             <OrbLogo size={26} />
-            <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+            <span className="hidden sm:inline text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
               Verification
             </span>
           </Link>

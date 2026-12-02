@@ -42,7 +42,7 @@ export const StaffHeader: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
-      <div className="max-w-[1600px] mx-auto px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
         <div className="flex items-center gap-6">
           <Link href="/review" className="flex items-center hover:opacity-90 transition-opacity">
             <OrbLogo size={26} />
@@ -67,7 +67,7 @@ export const StaffHeader: React.FC = () => {
             <div className="w-8 h-8 rounded-full bg-[#E2E8F0] text-slate-700 font-semibold text-xs flex items-center justify-center">
               {initials}
             </div>
-            <div className="flex flex-col">
+            <div className="hidden sm:flex flex-col">
               <span className="text-xs font-semibold text-slate-900 leading-tight">{displayName}</span>
               <span className="text-[11px] text-slate-500 leading-tight">{displayRole}</span>
             </div>

@@ -101,6 +101,13 @@ function ApplicationDetailContent() {
     }
   }, [isFixModalOpen, draftMessage, loadDraftFixMessage]);
 
+  useEffect(() => {
+    if (!isFixModalOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setIsFixModalOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFixModalOpen]);
+
   // Editable fields state
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [editingField, setEditingField] = useState<string | null>(null);
@@ -479,7 +486,16 @@ function ApplicationDetailContent() {
                   <p className="text-sm font-semibold text-slate-700">Image unavailable</p>
                   <p className="text-xs text-slate-400 max-w-xs">
                     Unable to load preview for {DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName}.
+                    {currentDoc.mimeType === 'image/heic' &&
+                      ' Most browsers cannot display HEIC photos.'}
                   </p>
+                  <a
+                    href={`/api/applications/${id}/documents/${currentDoc.id}/file`}
+                    download={currentDoc.fileName}
+                    className="text-xs font-semibold text-[#075E57] underline"
+                  >
+                    Download original file
+                  </a>
                 </div>
               ) : (
                 <div className="w-full flex items-center justify-center overflow-auto max-h-[560px]">
@@ -583,6 +599,7 @@ function ApplicationDetailContent() {
                     <div className="relative">
                       <input
                         type="text"
+                        aria-label={field.name.replace(/_/g, ' ')}
                         value={currentValue}
                         onChange={(e) =>
                           setFieldEdits((prev) => ({ ...prev, [fieldKey]: e.target.value }))
@@ -691,6 +708,7 @@ function ApplicationDetailContent() {
             </div>
             <input
               type="text"
+              aria-label="Review note"
               value={reviewNote}
               onChange={(e) => setReviewNote(e.target.value)}
               placeholder="Add a reason for your decision..."
@@ -763,7 +781,11 @@ function ApplicationDetailContent() {
       {/* Screen 4: Request a Fix Confirmation Modal */}
       {isFixModalOpen && isUnderReview && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Request a fix"
+            className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="p-6 border-b border-slate-100 flex items-start justify-between">
               <div className="flex items-start gap-3.5">
@@ -781,6 +803,7 @@ function ApplicationDetailContent() {
               <button
                 type="button"
                 onClick={() => setIsFixModalOpen(false)}
+                aria-label="Close"
                 className="text-slate-400 hover:text-slate-600 w-8 h-8 rounded-lg flex items-center justify-center transition-colors"
               >
                 <X className="w-5 h-5" />
