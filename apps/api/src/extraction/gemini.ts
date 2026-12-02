@@ -28,7 +28,7 @@ const FIELD_HINTS: Record<DocumentType, string[]> = {
 const DOCUMENT_SPECIFIC_INSTRUCTIONS: Partial<Record<DocumentType, string>> = {
   hackney_permit: [
     'For a Nigerian Hackney Carriage Permit / Commercial Vehicle Permit (e.g. Lagos State MOT):',
-    '- Extract the vehicle registration number / plate number as "plate_number" (printed near "Reg. Number", "Registration Number", or standard Nigerian plate format like "ABC123XY" or "DEF456ZZ").',
+    '- Extract the vehicle registration number / plate number as "plate_number" (printed near "Reg. Number", "Registration Number", or standard Nigerian plate format like "ABC123XY").',
     '- Extract the expiration date as "expiry_date" formatted strictly as YYYY-MM-DD (e.g. "Expiry Date: 17/12/2025" -> "2025-12-17", or month banner "DEC 2025" -> "2025-12-31").',
     '- Extract the permit PIN, File Number, or barcode number as "permit_number" (e.g. "PIN: 000000000000000000" or "File Number: 00000000").',
     '- Extract the vehicle owner or organization name as "issued_to" (e.g. from "Owner\'s Name").',

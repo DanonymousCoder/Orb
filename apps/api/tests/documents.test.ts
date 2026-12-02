@@ -3,6 +3,7 @@ import { buildApp } from '../src/app.js';
 import { decodeDocumentPayload, DocumentContentError } from '../src/documents/content.js';
 import { getObjectStorage } from '../src/providers/storage.js';
 import { signSession } from '../src/auth/session.js';
+import { syntheticJpeg } from './helpers/images.js';
 
 describe('decodeDocumentPayload', () => {
   it('decodes a data URL', () => {
@@ -66,7 +67,7 @@ describe('POST /applications/:id/documents', () => {
 
   it('stores the uploaded bytes and still extracts fields', async () => {
     const created = await createDraft();
-    const bytes = Buffer.from('fake-jpeg');
+    const bytes = syntheticJpeg('stored');
     const response = await app.inject({
       method: 'POST',
       url: `/applications/${created.token}/documents`,
@@ -79,7 +80,12 @@ describe('POST /applications/:id/documents', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const stored = await app.inject({
+      method: 'GET',
+      url: `/applications/${created.id}`,
+      headers: { authorization: `Bearer ${staffToken}` },
+    });
+    const body = { document: stored.json().documents[0] };
     expect(body.document.storagePath).toMatch(
       /^documents\/.+\/doc-[a-z0-9]+-[a-z0-9]+_Adaeze_licence\.jpg$/,
     );
@@ -108,7 +114,7 @@ describe('POST /applications/:id/documents', () => {
 
   it('serves stored document file to signed-in staff with correct content type and no-cache', async () => {
     const created = await createDraft();
-    const bytes = Buffer.from('test-image-binary-stream');
+    const bytes = syntheticJpeg('served');
     const uploadRes = await app.inject({
       method: 'POST',
       url: `/applications/${created.token}/documents`,

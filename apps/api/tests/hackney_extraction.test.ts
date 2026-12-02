@@ -15,7 +15,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootEnvPath = path.resolve(__dirname, '../../../.env');
 dotenv.config({ path: rootEnvPath });
-const sampleDocsDir = path.resolve(__dirname, '../../../sample_documents');
 
 describe('Hackney Permit Field Extraction & Normalization', () => {
   it('normalizes field aliases specifically for hackney permits', () => {
@@ -48,9 +47,9 @@ describe('Hackney Permit Field Extraction & Normalization', () => {
           return {
             text: JSON.stringify({
               fields: [
-                { name: 'registration_number', value: 'ABC 123 XY', confidence: 0.98 },
+                { name: 'registration_number', value: 'abc 123 xy', confidence: 0.98 },
                 { name: 'expiration_date', value: '17/12/2025', confidence: 0.95 },
-                { name: 'pin', value: '000000000000000000', confidence: 0.94 },
+                { name: 'pin', value: '100000000000000001', confidence: 0.94 },
                 { name: 'owner_name', value: 'TEST OWNER', confidence: 0.97 },
               ],
             }),
@@ -76,127 +75,27 @@ describe('Hackney Permit Field Extraction & Normalization', () => {
     expect(expiry?.value).toBe('2025-12-17');
 
     expect(permit).toBeDefined();
-    expect(permit?.value).toBe('000000000000000000');
+    expect(permit?.value).toBe('100000000000000001');
 
     expect(owner).toBeDefined();
     expect(owner?.value).toBe('TEST OWNER');
   });
 
-  it('tests sample document 1 (hackney_looks_like.jpeg) exists and parses correctly', async () => {
-    const sample1Path = path.join(sampleDocsDir, 'hackney_looks_like.jpeg');
-    expect(fs.existsSync(sample1Path)).toBe(true);
-
-    const imageBuffer = fs.readFileSync(sample1Path);
-    expect(imageBuffer.length).toBeGreaterThan(0);
-
-    const mockClient: VisionModelClient = {
-      models: {
-        async generateContent() {
-          return {
-            text: JSON.stringify({
-              fields: [
-                { name: 'plate_number', value: 'ABC123XY', confidence: 0.99 },
-                { name: 'expiry_date', value: '2025-12-17', confidence: 0.98 },
-                { name: 'permit_number', value: '000000000000000000', confidence: 0.95 },
-                { name: 'issued_to', value: 'TEST OWNER', confidence: 0.99 },
-              ],
-            }),
-          } as GenerateContentResponse;
-        },
-      },
-    };
-
-    const fields = await extractFields(imageBuffer, 'hackney_permit', {
-      mode: 'live',
-      client: mockClient,
-    });
-
-    const plate = fields.find((f) => f.name === 'plate_number');
-    const expiry = fields.find((f) => f.name === 'expiry_date');
-
-    expect(plate?.value).toBe('ABC123XY');
-    expect(expiry?.value).toBe('2025-12-17');
-  });
-
-  it('tests sample document 2 (hackney_looks_like2.jpeg) exists and parses correctly', async () => {
-    const sample2Path = path.join(sampleDocsDir, 'hackney_looks_like2.jpeg');
-    expect(fs.existsSync(sample2Path)).toBe(true);
-
-    const imageBuffer = fs.readFileSync(sample2Path);
-    expect(imageBuffer.length).toBeGreaterThan(0);
-
-    const mockClient: VisionModelClient = {
-      models: {
-        async generateContent() {
-          return {
-            text: JSON.stringify({
-              fields: [
-                { name: 'plate_number', value: 'DEF456ZZ', confidence: 0.98 },
-                { name: 'expiry_date', value: '2023-07-19', confidence: 0.95 },
-                { name: 'permit_number', value: '00000000000000000', confidence: 0.95 },
-                { name: 'issued_to', value: "TEST COMPANY LIMITED", confidence: 0.98 },
-              ],
-            }),
-          } as GenerateContentResponse;
-        },
-      },
-    };
-
-    const fields = await extractFields(imageBuffer, 'hackney_permit', {
-      mode: 'live',
-      client: mockClient,
-    });
-
-    const plate = fields.find((f) => f.name === 'plate_number');
-    const expiry = fields.find((f) => f.name === 'expiry_date');
-
-    expect(plate?.value).toBe('DEF456ZZ');
-    expect(expiry?.value).toBe('2023-07-19');
-  });
-
+  // Optional check against a real model, using a document that stays on the developer's machine
   const apiKey = process.env.GEMINI_API_KEY;
-  const isKeyUsable = typeof apiKey === 'string' && apiKey.length > 20 && !apiKey.startsWith('your-');
+  const samplePath = process.env.HACKNEY_SAMPLE_PATH;
+  const canRunLive = Boolean(apiKey && samplePath && fs.existsSync(samplePath));
 
-  it.skipIf(!isKeyUsable)(
-    'performs live extraction on sample_documents/hackney_looks_like.jpeg with Gemini',
+  it.skipIf(!canRunLive)(
+    'reads a plate and an expiry date from a local sample with Gemini',
     async () => {
-      const sample1Path = path.join(sampleDocsDir, 'hackney_looks_like.jpeg');
-      const imageBuffer = fs.readFileSync(sample1Path);
-
-      const fields = await extractFields(imageBuffer, 'hackney_permit', {
+      const fields = await extractFields(fs.readFileSync(samplePath!), 'hackney_permit', {
         mode: 'live',
         apiKey,
       });
 
-      const plate = fields.find((f) => f.name === 'plate_number');
-      const expiry = fields.find((f) => f.name === 'expiry_date');
-
-      expect(plate).toBeDefined();
-      expect(plate?.value).toBe('ABC123XY');
-      expect(expiry).toBeDefined();
-      expect(expiry?.value).toBe('2025-12-17');
-    },
-    30000,
-  );
-
-  it.skipIf(!isKeyUsable)(
-    'performs live extraction on sample_documents/hackney_looks_like2.jpeg with Gemini',
-    async () => {
-      const sample2Path = path.join(sampleDocsDir, 'hackney_looks_like2.jpeg');
-      const imageBuffer = fs.readFileSync(sample2Path);
-
-      const fields = await extractFields(imageBuffer, 'hackney_permit', {
-        mode: 'live',
-        apiKey,
-      });
-
-      const plate = fields.find((f) => f.name === 'plate_number');
-      const expiry = fields.find((f) => f.name === 'expiry_date');
-
-      expect(plate).toBeDefined();
-      expect(plate?.value).toBe('DEF456ZZ');
-      expect(expiry).toBeDefined();
-      expect(expiry?.value).toMatch(/^2023-07-(19|31)$/);
+      expect(fields.find((f) => f.name === 'plate_number')?.value).toMatch(/^[A-Z0-9-]{6,10}$/);
+      expect(fields.find((f) => f.name === 'expiry_date')?.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     },
     30000,
   );
