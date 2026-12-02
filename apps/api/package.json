@@ -19,10 +19,13 @@
     "@orb/rules": "workspace:*",
     "@orb/shared": "workspace:*",
     "dotenv": "^16.4.7",
-    "fastify": "^5.2.1"
+    "fastify": "^5.2.1",
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
+    "@types/pngjs": "^6.0.5",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "vitest": "^3.0.7"
