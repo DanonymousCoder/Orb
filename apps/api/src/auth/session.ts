@@ -118,6 +118,15 @@ function parseBusinessIds(value: unknown): string[] | undefined {
   return ids.length > 0 ? ids : undefined;
 }
 
+/** A badly encoded cookie is simply not a session; it must not fail the request. */
+function decodeCookie(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Extracts session token from Cookie header, Authorization: Bearer, or x-staff-session header,
  * and verifies it.
@@ -128,8 +137,7 @@ export function extractAndVerifySession(req: FastifyRequest, secret: string = ge
   if (cookieHeader) {
     const match = cookieHeader.match(new RegExp(`(^|;\\s*)(${STAFF_SESSION_COOKIE})=([^;]*)`));
     if (match && match[3]) {
-      const decodedCookie = decodeURIComponent(match[3]);
-      const user = verifySession(decodedCookie, secret);
+      const user = verifySession(decodeCookie(match[3]), secret);
       if (user) return user;
     }
   }

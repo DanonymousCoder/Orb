@@ -6,7 +6,7 @@ import {
   buildSessionCookieHeader,
   buildClearCookieHeader,
 } from '../auth/session.js';
-import { createRateLimiter } from '../auth/rate-limit.js';
+import { createFailureLimiter, createRateLimiter } from '../auth/rate-limit.js';
 
 const loginRateLimiter = createRateLimiter({
   name: 'auth-login',
@@ -15,6 +15,13 @@ const loginRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 10,
   message: 'Too many login attempts. Please wait a minute and try again.',
+});
+
+const accountFailures = createFailureLimiter({
+  name: 'auth-login-account',
+  envVarMax: 'RATE_LIMIT_LOGIN_ACCOUNT_MAX',
+  windowMs: 15 * 60 * 1000,
+  max: 20,
 });
 
 export const authRoutes: FastifyPluginAsync = async (fastify) => {
@@ -27,14 +34,23 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
   }>('/auth/login', { preHandler: [loginRateLimiter] }, async (req, reply) => {
     const { email, password } = req.body || {};
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
       return reply.badRequest('Email and password are required');
+    }
+
+    const account = email.trim().toLowerCase().slice(0, 254);
+    const wait = accountFailures.retryAfter(account);
+    if (wait > 0) {
+      reply.header('Retry-After', wait);
+      return reply.tooManyRequests('Too many failed sign-ins for this account. Try again later.');
     }
 
     const user = verifyStaffCredentials(email, password);
     if (!user) {
+      accountFailures.recordFailure(account);
       return reply.unauthorized('Invalid email or password');
     }
+    accountFailures.clear(account);
 
     const token = signSession(user);
 

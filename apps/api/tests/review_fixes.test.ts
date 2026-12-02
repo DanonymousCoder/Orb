@@ -114,6 +114,60 @@ describe('request handling', () => {
   });
 });
 
+describe('hostile input', () => {
+  it('answers malformed sign-ins and cookies without a server error', async () => {
+    const login = await post('/auth/login', { email: 1, password: ['x'] }, {});
+    expect(login.statusCode).toBe(400);
+    const me = await app.inject({ method: 'GET', url: '/auth/me', headers: { cookie: 'orb_staff_session=%' } });
+    expect(me.statusCode).toBe(401);
+    const fallback = await app.inject({ method: 'GET', url: '/auth/me', headers: { ...auth, cookie: 'orb_staff_session=%' } });
+    expect(fallback.statusCode).toBe(200);
+  });
+
+  it('limits failed sign-ins per account even when the address keeps changing', async () => {
+    const attempt = (i: number, email: string) =>
+      post('/auth/login', { email, password: 'wrong' }, { 'x-forwarded-for': `198.51.100.${i}` });
+    for (let i = 0; i < 20; i++) expect((await attempt(i, 'target@example.test')).statusCode).toBe(401);
+    expect((await attempt(99, ' Target@Example.Test ')).statusCode).toBe(429);
+    expect((await attempt(100, 'someone@example.test')).statusCode).toBe(401);
+  });
+
+  it('refuses unusable applicant fields', async () => {
+    const good = { businessId: 'wheelers', fullName: 'Ada Obi', phoneNumber: '+2348000000000' };
+    for (const bad of [
+      { fullName: '   ' },
+      { fullName: '12345' },
+      { fullName: { a: 1 } },
+      { fullName: 'a'.repeat(121) },
+      { phoneNumber: 'abc' },
+      { phoneNumber: ['1'] },
+      { vehiclePlateNumber: 7 },
+      { email: {} },
+      { businessId: 5 },
+    ]) {
+      const res = await post('/applications', { ...good, ...bad });
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+    }
+  });
+
+  it('bounds file names and the number of uploads per application', async () => {
+    const created = await create();
+    const url = `/applications/${created.token}/documents`;
+    const image = syntheticImage('many');
+    for (let i = 0; i < 40; i++) {
+      resetRateLimits();
+      const res = await post(url, { type: 'hackney_permit', fileName: `${'n'.repeat(500)}.jpg`, contentBase64: image }, {});
+      expect(res.statusCode).toBe(200);
+    }
+    resetRateLimits();
+    expect((await upload(created.token, 'hackney_permit', image)).statusCode).toBe(409);
+    const stored = (await load(created.id)).documents;
+    expect(stored).toHaveLength(40);
+    expect(stored[0]!.fileName).toHaveLength(200);
+    expect(stored[0]!.fileName.endsWith('.jpg')).toBe(true);
+  });
+});
+
 describe('uploads', () => {
   it('rejects content that is not an image, whatever type it claims', async () => {
     const created = await create();
