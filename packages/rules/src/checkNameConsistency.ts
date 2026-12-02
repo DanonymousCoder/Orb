@@ -7,8 +7,14 @@ export interface CheckNameConsistencyOptions {
   label?: string;
 }
 
-function normalizeTokens(name: string): string[] {
+/**
+ * Name parts for comparison. Accents and tone marks are ignored, as Nigerian documents
+ * often print names without them, and an apostrophe does not split a name.
+ */
+export function normalizeNameTokens(name: string): string[] {
   return name
+    .normalize('NFD')
+    .replace(/[\p{M}'’‘ʼ`´]/gu, '')
     .toLowerCase()
     .replace(/[^\p{L}\s]/gu, ' ') // strip punctuation while keeping unicode letters
     .split(/\s+/)
@@ -42,18 +48,19 @@ export function checkNameConsistency(
   const nameA = extractNameValue(primary, fieldName).trim();
   const nameB = extractNameValue(comparison, fieldName).trim();
 
-  if (!nameA || !nameB) {
+  const tokensA = normalizeNameTokens(nameA);
+  const tokensB = normalizeNameTokens(nameB);
+
+  // A value without a single letter is not a name, and two of them must never "match"
+  if (tokensA.length === 0 || tokensB.length === 0) {
     return {
       id: 'check-name-missing',
       label,
       status: 'warning',
-      reason: `Could not extract name to compare (${!nameA ? 'primary name missing' : 'comparison name missing'})`,
+      reason: `Could not extract name to compare (${tokensA.length === 0 ? 'primary name missing' : 'comparison name missing'})`,
       source: 'rule',
     };
   }
-
-  const tokensA = normalizeTokens(nameA);
-  const tokensB = normalizeTokens(nameB);
 
   // Exact match regardless of case
   if (nameA.toLowerCase() === nameB.toLowerCase()) {

@@ -164,3 +164,12 @@ describe('extractFields', () => {
     });
   });
 });
+
+describe('date wording', () => {
+  it('reads ordinals and "Sept"', async () => {
+    const { normalizeDateValue } = await import('../src/extraction/gemini.js');
+    expect(normalizeDateValue('17th December 2027')).toBe('2027-12-17');
+    expect(normalizeDateValue('Sept 2027')).toBe('2027-09-30');
+    expect(normalizeDateValue('1st-Sept-2027')).toBe('2027-09-01');
+  });
+});

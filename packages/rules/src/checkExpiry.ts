@@ -11,6 +11,18 @@ export interface CheckExpiryOptions {
   label?: string;
 }
 
+/** Midnight UTC for a real calendar date written YYYY-MM-DD (a time may follow). */
+function parseIsoDate(value: string): number | undefined {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})(?:T[\d:.+Z-]*)?$/);
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC rolls 30 February over into March, which would hide a misread
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? date.getTime()
+    : undefined;
+}
+
 /**
  * Pure function: flags if a document is expired or expiring within N days.
  */
@@ -42,8 +54,9 @@ export function checkExpiry(
     };
   }
 
-  const expiryTimestamp = Date.parse(field.value.trim());
-  if (Number.isNaN(expiryTimestamp)) {
+  // Anything looser (such as text that merely contains a year) must be checked by a person
+  const expiryTimestamp = parseIsoDate(field.value.trim());
+  if (expiryTimestamp === undefined) {
     return {
       id: 'check-expiry-invalid',
       label,

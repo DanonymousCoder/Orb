@@ -48,3 +48,22 @@ describe('checkNameConsistency partial matches', () => {
     expect(checkNameConsistency('Bello Bello', 'Musa Bello').status).toBe('fail');
   });
 });
+
+describe('checkNameConsistency spelling variants', () => {
+  it('never matches values that contain no letters', () => {
+    expect(checkNameConsistency('123', '456').status).toBe('warning');
+    expect(checkNameConsistency('---', '...').status).toBe('warning');
+    expect(checkNameConsistency('Musa Bello', '0000').status).toBe('warning');
+  });
+
+  it('ignores tone marks and how they are encoded', () => {
+    const marked = 'Adébáyọ̀ Ọláwálé';
+    expect(checkNameConsistency(marked, 'Adebayo Olawale').status).toBe('pass');
+    expect(checkNameConsistency(marked.normalize('NFD'), marked.normalize('NFC')).status).toBe('pass');
+  });
+
+  it('treats apostrophe variants as the same name', () => {
+    expect(checkNameConsistency("Chidi O'Brien", 'Chidi OBrien').status).toBe('pass');
+    expect(checkNameConsistency("Femi O'Neil", "Tunde O'Brien").status).toBe('fail');
+  });
+});
