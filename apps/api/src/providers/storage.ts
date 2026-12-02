@@ -1,6 +1,10 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
 /**
  * Document bytes live behind this interface.
  * Stub mode keeps them in memory. Live mode (API_MODE=live) writes to the
+ * STORAGE_MODE=file keeps them under DATA_DIR on local disk.
  * Cloud Storage bucket in STORAGE_BUCKET, using GCS_ACCESS_TOKEN when it is
  * set and the Cloud Run metadata server otherwise. STORAGE_MODE=memory keeps
  * bytes in memory even in live mode, so live extraction runs without a bucket.
@@ -16,9 +20,12 @@ export class StorageError extends Error {
   }
 }
 
+/** The requested object does not exist (as opposed to storage being unreachable). */
+export class StorageNotFoundError extends StorageError {}
+
 export interface ObjectStorage {
   readonly name: string;
-  readonly mode: 'memory' | 'gcs';
+  readonly mode: 'memory' | 'file' | 'gcs';
   put(objectPath: string, body: Buffer, contentType: string): Promise<void>;
   get(objectPath: string): Promise<Buffer>;
 }
@@ -35,13 +42,61 @@ export class MemoryObjectStorage implements ObjectStorage {
   async get(objectPath: string): Promise<Buffer> {
     const found = this.objects.get(objectPath);
     if (!found) {
-      throw new StorageError(`No stored object at ${objectPath}`);
+      throw new StorageNotFoundError(`No stored object at ${objectPath}`);
     }
     return Buffer.from(found);
   }
 
   clear(): void {
     this.objects.clear();
+  }
+}
+
+/** Stores objects as files under one directory, for a single server with a persistent disk. */
+export class FileObjectStorage implements ObjectStorage {
+  readonly name = 'file';
+  readonly mode = 'file' as const;
+  private readonly root: string;
+
+  constructor(directory: string) {
+    this.root = path.resolve(directory);
+  }
+
+  private resolve(objectPath: string): string {
+    const full = path.resolve(this.root, objectPath);
+    if (!full.startsWith(this.root + path.sep)) {
+      throw new StorageError('Object path escapes the storage directory');
+    }
+    return full;
+  }
+
+  async put(objectPath: string, body: Buffer, _contentType: string): Promise<void> {
+    const target = this.resolve(objectPath);
+    const temporary = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      await fs.writeFile(temporary, body, { mode: 0o600 });
+      // Rename is atomic, so a crash never leaves a half-written object behind
+      await fs.rename(temporary, target);
+    } catch {
+      await fs.rm(temporary, { force: true });
+      throw new StorageError('Could not store document');
+    }
+  }
+
+  async get(objectPath: string): Promise<Buffer> {
+    try {
+      return await fs.readFile(this.resolve(objectPath));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new StorageNotFoundError(`No stored object at ${objectPath}`);
+      }
+      throw new StorageError('Could not read document');
+    }
+  }
+
+  async clear(): Promise<void> {
+    await fs.rm(path.join(this.root, 'documents'), { recursive: true, force: true });
   }
 }
 
@@ -87,6 +142,9 @@ export class GcsObjectStorage implements ObjectStorage {
     const response = await this.fetchImpl(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
+    if (response.status === 404) {
+      throw new StorageNotFoundError(`Could not read document (${response.status})`);
+    }
     if (!response.ok) {
       throw new StorageError(`Could not read document (${response.status})`);
     }
@@ -136,6 +194,13 @@ export function createObjectStorage(
 ): ObjectStorage {
   if (env.STORAGE_MODE?.trim() === 'memory') {
     return new MemoryObjectStorage();
+  }
+  if (env.STORAGE_MODE?.trim() === 'file') {
+    const directory = env.DATA_DIR?.trim();
+    if (!directory) {
+      throw new StorageError('STORAGE_MODE=file requires DATA_DIR');
+    }
+    return new FileObjectStorage(directory);
   }
   // If Cloud Storage is wired with a real non-placeholder bucket and not in test, default to GcsObjectStorage
   if (

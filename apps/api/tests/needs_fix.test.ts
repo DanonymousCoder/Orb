@@ -5,6 +5,7 @@ import { signSession } from '../src/auth/session.js';
 import { resetRateLimits } from '../src/auth/rate-limit.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
+import { syntheticImage } from './helpers/images.js';
 
 beforeAll(() => {
   seedTestApplications(SAMPLE_APPLICATIONS);
@@ -44,11 +45,20 @@ async function createApplication() {
   return response.json() as { id: string; token: string };
 }
 
-async function attach(idOrToken: string, type: DocumentType, perceptualHash: string) {
+async function load(id: string) {
+  const response = await app.inject({
+    method: 'GET',
+    url: `/applications/${id}`,
+    headers: { authorization: `Bearer ${staffToken}` },
+  });
+  return response.json();
+}
+
+async function attach(idOrToken: string, type: DocumentType, imageSeed: string) {
   const response = await app.inject({
     method: 'POST',
     url: `/applications/${idOrToken}/documents`,
-    payload: { type, fileName: `${type}.jpg`, mimeType: 'image/jpeg', perceptualHash },
+    payload: { type, fileName: `${type}.jpg`, contentBase64: syntheticImage(imageSeed) },
   });
   expect(response.statusCode).toBe(200);
   return response.json();
@@ -69,14 +79,15 @@ describe('Needs Fix Remediation Loop', () => {
     expect(created.token).toMatch(/^tok_/);
 
     // 2. Driver uploads documents, but VIO certificate is an exact duplicate of an existing application's document
-    await attach(created.token, 'hackney_permit', '5678567856785678');
-    // '3c4d5e6f708192a3' is fixture app-001's document hash
-    await attach(created.token, 'vio_certificate', '3c4d5e6f708192a3');
+    await attach(created.token, 'hackney_permit', 'fix-hackney');
+    const other = await createApplication();
+    await attach(other.token, 'vio_certificate', 'copied-vio');
+    await attach(created.token, 'vio_certificate', 'copied-vio');
 
     // 3. Driver submits application -> fails automated clearance and enters review queue
     const submit1Res = await submit(created.token);
     expect(submit1Res.statusCode).toBe(200);
-    const appAfterSubmit1 = submit1Res.json().application;
+    const appAfterSubmit1 = await load(created.id);
     expect(appAfterSubmit1.status).toBe('in_review');
     expect(appAfterSubmit1.riskLevel).toBe('high');
 
@@ -118,14 +129,13 @@ describe('Needs Fix Remediation Loop', () => {
     expect(validateData.documents.length).toBe(2);
 
     // 6. Driver replaces the problematic VIO certificate with a fresh, valid certificate image
-    const replacementVioHash = '9999888877776666';
-    const attachReplaceRes = await attach(created.token, 'vio_certificate', replacementVioHash);
-    expect(attachReplaceRes.application.documents.length).toBe(3);
+    await attach(created.token, 'vio_certificate', 'original-vio');
+    expect((await load(created.id)).documents.length).toBe(3);
 
     // 7. Driver resubmits the application
     const submit2Res = await submit(created.token);
     expect(submit2Res.statusCode).toBe(200);
-    const precheckApp = submit2Res.json().application;
+    const precheckApp = await load(created.id);
 
     // The replacement document wins over the old one and the application is now precheck_passed!
     expect(precheckApp.status).toBe('precheck_passed');

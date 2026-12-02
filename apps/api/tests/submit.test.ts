@@ -4,6 +4,7 @@ import { buildApp } from '../src/app.js';
 import { signSession } from '../src/auth/session.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
+import { syntheticImage } from './helpers/images.js';
 
 // Stub extraction returns fixed expiry dates, so pin "today" to keep these deterministic
 beforeAll(() => {
@@ -45,39 +46,48 @@ async function createApplication(overrides: Record<string, string> = {}) {
   return response.json() as { id: string; token: string };
 }
 
-async function attach(idOrToken: string, type: DocumentType, perceptualHash: string) {
+async function attach(idOrToken: string, type: DocumentType, imageSeed: string) {
   const response = await app.inject({
     method: 'POST',
     url: `/applications/${idOrToken}/documents`,
-    payload: { type, fileName: `${type}.jpg`, mimeType: 'image/jpeg', perceptualHash },
+    payload: { type, fileName: `${type}.jpg`, contentBase64: syntheticImage(imageSeed) },
   });
   expect(response.statusCode).toBe(200);
+}
+
+/** The full record, as a reviewer sees it. */
+async function load(id: string) {
+  const response = await app.inject({
+    method: 'GET',
+    url: `/applications/${id}`,
+    headers: { authorization: `Bearer ${staffToken}` },
+  });
+  return response.json();
 }
 
 function submit(idOrToken: string) {
   return app.inject({ method: 'POST', url: `/applications/${idOrToken}/submit` });
 }
 
-// The store is shared across tests, so each test uses its own hashes, all far apart
-// (Hamming distance) from each other and from every fixture document hash
-const HASHES = {
-  cleared: ['0000000000000000', 'ffffffffffffffff', '00000000ffffffff'],
-  nameMismatch: ['0f0f0f0f0f0f0f0f', 'f0f0f0f0f0f0f0f0', '3333333333333333'],
-  reused: ['cccccccccccccccc', '5555555555555555'],
-  missing: ['aaaaaaaaaaaaaaaa'],
+// The store is shared across tests, so each test uses its own pictures
+const IMAGES = {
+  cleared: ['clear-a', 'clear-b'],
+  nameMismatch: ['name-a', 'name-b'],
+  reused: ['reuse-a', 'reuse-shared'],
+  missing: ['missing-a'],
 } as const;
 
 describe('POST /applications/:id/submit', () => {
   it('sets status to precheck_passed when documents pass every check, then cleared only by signed-in staff', async () => {
     const created = await createApplication();
-    await attach(created.token, 'hackney_permit', HASHES.cleared[0]);
-    await attach(created.token, 'vio_certificate', HASHES.cleared[1]);
+    await attach(created.token, 'hackney_permit', IMAGES.cleared[0]);
+    await attach(created.token, 'vio_certificate', IMAGES.cleared[1]);
 
     const response = await submit(created.token);
 
     expect(response.statusCode).toBe(200);
-    const { application } = response.json();
-    expect(application.status).toBe('precheck_passed');
+    expect(response.json().application).toEqual({ id: created.id, status: 'precheck_passed' });
+    const application = await load(created.id);
     expect(application.riskLevel).toBe('low');
     expect(application.checkResults.length).toBeGreaterThan(0);
     expect(application.auditLog.map((e: { type: string }) => e.type)).toEqual([
@@ -116,10 +126,11 @@ describe('POST /applications/:id/submit', () => {
   it('flags the application for review when names do not match', async () => {
     // Stub extraction always reads "Adaeze Okafor" off the documents
     const created = await createApplication({ fullName: 'Musa Bello' });
-    await attach(created.token, 'hackney_permit', HASHES.nameMismatch[0]);
-    await attach(created.token, 'vio_certificate', HASHES.nameMismatch[1]);
+    await attach(created.token, 'hackney_permit', IMAGES.nameMismatch[0]);
+    await attach(created.token, 'vio_certificate', IMAGES.nameMismatch[1]);
 
-    const { application } = (await submit(created.token)).json();
+    await submit(created.token);
+    const application = await load(created.id);
 
     expect(application.status).toBe('in_review');
     expect(application.riskLevel).toBe('high');
@@ -131,22 +142,26 @@ describe('POST /applications/:id/submit', () => {
   });
 
   it('flags a document image already submitted on another application', async () => {
+    const earlier = await createApplication();
+    await attach(earlier.token, 'vio_certificate', IMAGES.reused[1]);
     const created = await createApplication();
-    await attach(created.token, 'hackney_permit', HASHES.reused[0]);
-    await attach(created.token, 'vio_certificate', '3c4d5e6f708192a3'); // fixture app-001's receipt hash
+    await attach(created.token, 'hackney_permit', IMAGES.reused[0]);
+    await attach(created.token, 'vio_certificate', IMAGES.reused[1]);
 
-    const { application } = (await submit(created.token)).json();
+    await submit(created.token);
+    const application = await load(created.id);
 
     expect(application.status).toBe('in_review');
     const reuse = application.checkResults.find((r: { id: string }) =>
       r.id.startsWith('check-reused-image-exact'),
     );
-    expect(reuse.reason).toContain('app-001');
+    expect(reuse.reason).toContain(earlier.id);
+    expect(reuse.reason).not.toContain('Adaeze');
   });
 
   it('rejects submission while required documents are missing', async () => {
     const created = await createApplication();
-    await attach(created.token, 'hackney_permit', HASHES.missing[0]);
+    await attach(created.token, 'hackney_permit', IMAGES.missing[0]);
 
     const response = await submit(created.token);
 
@@ -193,9 +208,9 @@ describe('POST /applications/:id/decision & reviewDurationMinutes', () => {
   it('records staff reviewer and computes reviewDurationMinutes from APPLICATION_SUBMITTED', async () => {
     // 1. Create and submit an application
     const created = await createApplication({ fullName: 'Review Duration Test' });
-    await attach(created.token, 'drivers_licence', '1111222233334444');
-    await attach(created.token, 'hackney_permit', '5555666677778888');
-    await attach(created.token, 'vio_certificate', '99990000aaaabbbb');
+    await attach(created.token, 'drivers_licence', 'duration-a');
+    await attach(created.token, 'hackney_permit', 'duration-b');
+    await attach(created.token, 'vio_certificate', 'duration-c');
 
     // Submit at current fake time: 2026-10-20T12:00:00.000Z
     await submit(created.token);

@@ -27,18 +27,20 @@ function resolveEnvInt(envVar: string | undefined, fallback: number): number {
 }
 
 /**
- * Extracts the forwarded client IP address behind reverse proxies.
- * When trustProxy is enabled in Fastify, req.ip reflects the client's address.
- * Also checks x-forwarded-for directly (the first/leftmost address) as standard.
+ * The client address as resolved by Fastify from the trusted proxy hops
+ * (see TRUST_PROXY_HOPS). The raw X-Forwarded-For header is never read here,
+ * because its left-hand entries are whatever the caller chose to send.
  */
 export function getClientIp(req: FastifyRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    const parts = forwarded.split(',');
-    const client = parts[0]?.trim();
-    if (client) return client;
-  }
   return req.ip || '127.0.0.1';
+}
+
+const PRUNE_THRESHOLD = 1000;
+
+function pruneExpired(store: Map<string, { resetAt: number }>, now: number): void {
+  for (const [key, record] of store) {
+    if (now >= record.resetAt) store.delete(key);
+  }
 }
 
 /**
@@ -57,6 +59,7 @@ export function createRateLimiter(options: RateLimitOptions) {
 
     const key = getClientIp(req);
     const now = Date.now();
+    if (store.size >= PRUNE_THRESHOLD) pruneExpired(store, now);
 
     const currentWindowMs = resolveEnvInt(options.envVarWindowMs, options.windowMs);
     const currentMax = resolveEnvInt(options.envVarMax, options.max);

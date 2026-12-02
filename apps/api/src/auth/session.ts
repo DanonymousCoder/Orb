@@ -2,12 +2,25 @@ import crypto from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { StaffUser, STAFF_SESSION_COOKIE } from '@orb/shared';
 
+const DEV_SESSION_SECRET = 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
+const PUBLIC_SECRETS = new Set([DEV_SESSION_SECRET, 'change-me-to-a-secure-random-secret-string']);
+export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+
+/**
+ * The key that signs staff sessions. Production refuses to run on a missing, short
+ * or publicly known value; outside production a fixed development key is used.
+ */
 export function getSessionSecret(): string {
   const secret = process.env.SESSION_SECRET;
-  if (!secret) {
-    return 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || secret.length < 32 || PUBLIC_SECRETS.has(secret)) {
+      throw new Error(
+        'SESSION_SECRET must be set in production to a private random value of at least 32 characters.',
+      );
+    }
+    return secret;
   }
-  return secret;
+  return secret || DEV_SESSION_SECRET;
 }
 
 /**
@@ -25,7 +38,10 @@ export function timingSafeEqualString(a: string, b: string): boolean {
  * Builds the Set-Cookie header for the staff session.
  * Ensures HttpOnly, Secure in production, SameSite configured for separate web and API origins, and expiry.
  */
-export function buildSessionCookieHeader(token: string, maxAgeSeconds: number = 604800): string {
+export function buildSessionCookieHeader(
+  token: string,
+  maxAgeSeconds: number = SESSION_TTL_SECONDS,
+): string {
   const isProd = process.env.NODE_ENV === 'production';
   // First-party session cookie proxied through /api on the web origin: SameSite=Lax
   const secure = isProd ? '; Secure' : '';
@@ -43,21 +59,28 @@ export function buildClearCookieHeader(): string {
 }
 
 /**
- * Signs a StaffUser payload using HMAC-SHA256 with the SESSION_SECRET.
- * Returns standard base64url(payload).base64url(hmac)
+ * Signs a StaffUser payload, with an expiry, using HMAC-SHA256.
+ * Returns base64url(payload).base64url(hmac)
  */
-export function signSession(user: StaffUser, secret: string = getSessionSecret()): string {
-  const payloadStr = JSON.stringify(user);
-  const data = Buffer.from(payloadStr, 'utf8').toString('base64url');
+export function signSession(
+  user: StaffUser,
+  secret: string = getSessionSecret(),
+  ttlSeconds: number = SESSION_TTL_SECONDS,
+): string {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const data = Buffer.from(JSON.stringify({ ...user, exp }), 'utf8').toString('base64url');
   const signature = crypto.createHmac('sha256', secret).update(data).digest('base64url');
   return `${data}.${signature}`;
 }
 
 /**
  * Verifies a signed session string using HMAC-SHA256 and timing-safe comparison.
- * Returns the decoded StaffUser on success, or null on signature mismatch / malformed payload.
+ * Returns the StaffUser, or null on a bad signature, malformed payload or expiry.
  */
-export function verifySession(tokenOrCookie: string, secret: string = getSessionSecret()): StaffUser | null {
+export function verifySession(
+  tokenOrCookie: string,
+  secret: string = getSessionSecret(),
+): StaffUser | null {
   if (!tokenOrCookie || typeof tokenOrCookie !== 'string') return null;
 
   const parts = tokenOrCookie.trim().split('.');
@@ -72,14 +95,27 @@ export function verifySession(tokenOrCookie: string, secret: string = getSession
 
   try {
     const json = Buffer.from(data, 'base64url').toString('utf8');
-    const user = JSON.parse(json) as StaffUser;
-    if (!user || typeof user !== 'object' || !user.name || !user.email) {
+    const payload = JSON.parse(json) as StaffUser & { exp?: unknown };
+    if (!payload || typeof payload !== 'object' || !payload.name || !payload.email) {
       return null;
     }
+    const { exp, ...user } = payload;
+    if (typeof exp !== 'number' || exp * 1000 <= Date.now()) return null;
     return user;
   } catch {
     return null;
   }
+}
+
+/** Whether a reviewer may see applications belonging to a business. */
+export function canAccessBusiness(user: StaffUser, businessId: string): boolean {
+  return !user.businessIds?.length || user.businessIds.includes(businessId);
+}
+
+function parseBusinessIds(value: unknown): string[] | undefined {
+  const list = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  const ids = list.map((v) => String(v).trim().toLowerCase()).filter(Boolean);
+  return ids.length > 0 ? ids : undefined;
 }
 
 /**
@@ -159,6 +195,7 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
         name: process.env.STAFF_NAME || cleanEmail.split('@')[0] || 'Staff Reviewer',
         email: cleanEmail,
         role: process.env.STAFF_ROLE || 'Reviewer',
+        businessIds: parseBusinessIds(process.env.STAFF_BUSINESSES),
       };
     }
   }
@@ -181,14 +218,15 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
             name: found.name || 'Staff Reviewer',
             email: cleanEmail,
             role: found.role || 'Reviewer',
+            businessIds: parseBusinessIds(found.businesses),
           };
         }
       }
     } catch {
-      // If not JSON, try email:password:name:role;...
+      // If not JSON, try email:password:name:role:business,business;...
       const entries = staffUsersEnv.split(';');
       for (const entry of entries) {
-        const [uEmail, uPass, uName, uRole] = entry.split(':');
+        const [uEmail, uPass, uName, uRole, uBusinesses] = entry.split(':');
         if (
           timingSafeEqualString((uEmail || '').trim().toLowerCase(), cleanEmail) &&
           timingSafeEqualString(uPass || '', password)
@@ -198,6 +236,7 @@ export function verifyStaffCredentials(email: string, password: string): StaffUs
             name: uName || 'Staff Reviewer',
             email: cleanEmail,
             role: uRole || 'Reviewer',
+            businessIds: parseBusinessIds(uBusinesses),
           };
         }
       }
