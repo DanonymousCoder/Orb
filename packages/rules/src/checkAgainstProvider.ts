@@ -1,4 +1,5 @@
 import type { ExtractedField, CheckResult } from '@orb/shared';
+import { normalizeNameTokens } from './checkNameConsistency.js';
 
 export interface ProviderVerificationData {
   licenceNumber?: string;
@@ -104,18 +105,8 @@ export function checkAgainstProvider(
       (f) => f.name.toLowerCase() === 'full_name' || f.name.toLowerCase() === 'name',
     );
     if (extractedNameField?.value) {
-      const extTokens = extractedNameField.value
-        .toLowerCase()
-        .replace(/[^\p{L}\s]/gu, '')
-        .split(/\s+/)
-        .sort()
-        .join(' ');
-      const provTokens = providerData.fullName
-        .toLowerCase()
-        .replace(/[^\p{L}\s]/gu, '')
-        .split(/\s+/)
-        .sort()
-        .join(' ');
+      const extTokens = normalizeNameTokens(extractedNameField.value).sort().join(' ');
+      const provTokens = normalizeNameTokens(providerData.fullName).sort().join(' ');
 
       if (extTokens !== provTokens) {
         return {

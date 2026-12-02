@@ -32,3 +32,22 @@ describe('checkExpiry', () => {
     expect(result.reason).toContain('could not be found');
   });
 });
+
+describe('checkExpiry strict dates', () => {
+  const run = (value: string) =>
+    checkExpiry([{ name: 'expiry_date', value, confidence: 1 }], {
+      referenceDate: new Date('2026-12-02T12:00:00Z'),
+    });
+
+  it('sends impossible or loosely written dates to a person', () => {
+    for (const value of ['2027-02-30', '2027-04-31', '2027-13-01', 'expires 2030', 'LAG 2035', '2030']) {
+      expect(run(value).id, value).toBe('check-expiry-invalid');
+    }
+  });
+
+  it('accepts real dates, including leap days', () => {
+    expect(run('2028-02-29').status).toBe('pass');
+    expect(run('2027-06-30T00:00:00.000Z').status).toBe('pass');
+    expect(run('2026-12-01').status).toBe('fail');
+  });
+});

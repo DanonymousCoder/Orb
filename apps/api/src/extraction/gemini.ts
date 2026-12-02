@@ -72,6 +72,7 @@ const MONTH_NAMES: Record<string, string> = {
   jul: '07',
   aug: '08',
   sep: '09',
+  sept: '09',
   oct: '10',
   nov: '11',
   dec: '12',
@@ -120,7 +121,8 @@ export function normalizeFieldName(rawName: string, documentType?: DocumentType)
 }
 
 export function normalizeDateValue(raw: string): string {
-  const trimmed = raw.trim();
+  // "17th December" reads the same as "17 December"
+  const trimmed = raw.trim().replace(/(\d)(st|nd|rd|th)\b/gi, '$1');
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
     return trimmed;
   }
