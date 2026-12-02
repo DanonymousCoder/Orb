@@ -130,7 +130,7 @@ export const ScreenDocumentChecklist: React.FC<ScreenDocumentChecklistProps> = (
         {/* Section Heading */}
         <div className="space-y-1.5">
           <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
-            03 / 07 · YOUR DOCUMENTS
+            03 / 06 · YOUR DOCUMENTS
           </p>
           <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
             Document checklist

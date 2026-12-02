@@ -45,7 +45,9 @@ export const ScreenReviewSubmit: React.FC<ScreenReviewSubmitProps> = ({
 
   const uploadedCount = documents.filter((d) => d.status === 'uploaded').length;
   const totalCount = documents.length;
-  const missingRequired = documents.some((d) => d.required && d.status !== 'uploaded');
+  const missingRequired = documents.some(
+    (d) => d.status === 'needs_fix' || (d.required && d.status !== 'uploaded'),
+  );
   const detailsFilled = Boolean(applicantName.trim() && phoneNumber.trim());
   const canSubmit = confirmed && !missingRequired && detailsFilled && !isSubmitting;
 

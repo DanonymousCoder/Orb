@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application } from '@orb/shared';
+import { formatDate, formatTime } from '@/lib/format';
 
 interface QueueItem {
   id: string;
@@ -41,6 +42,7 @@ interface QueueItem {
   status:
     | 'In review'
     | 'Needs review'
+    | 'Awaiting applicant'
     | 'Needs fix'
     | 'Cleared'
     | 'Rejected'
@@ -169,23 +171,16 @@ function mapAppToQueueItem(app: Application): QueueItem {
   const flagsCount = app.checkResults?.filter((c) => c.status !== 'pass').length || 0;
 
   const created = new Date(app.createdAt || Date.now());
-  const submittedDate = created.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  const submittedTime = `${created.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })} WAT`;
+  const submittedDate = formatDate(created.toISOString());
+  const submittedTime = `${formatTime(created.toISOString())} WAT`;
 
   const statusMap: Record<string, QueueItem['status']> = {
     in_review: 'In review',
     needs_fix: 'Needs fix',
     cleared: 'Cleared',
     rejected: 'Rejected',
-    submitted: 'Needs review',
-    draft: 'Needs review',
+    submitted: 'Awaiting applicant',
+    draft: 'Awaiting applicant',
     precheck_passed: 'Pre-check passed: ready to approve',
   };
   const status =
@@ -235,9 +230,7 @@ export default function ApplicationReviewQueuePage() {
   const [currentDateStr, setCurrentDateStr] = useState('');
 
   useEffect(() => {
-    setCurrentDateStr(
-      new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · WAT'
-    );
+    setCurrentDateStr(`${formatDate(new Date().toISOString())} · WAT`);
   }, []);
 
   const loadLiveApplications = useCallback(async () => {
@@ -760,6 +753,12 @@ export default function ApplicationReviewQueuePage() {
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
                           <Clock className="w-3 h-3" />
                           <span>In review</span>
+                        </span>
+                      )}
+                      {item.status === 'Awaiting applicant' && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>Awaiting applicant</span>
                         </span>
                       )}
                       {item.status === 'Needs review' && (

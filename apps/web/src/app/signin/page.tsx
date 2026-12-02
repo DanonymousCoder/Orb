@@ -2,7 +2,6 @@
 
 import React, { useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import { OrbLogo } from '@/components/OrbLogo';
 import {
   Scan,
@@ -18,7 +17,7 @@ import {
   ShieldAlert,
   AlertCircle,
 } from 'lucide-react';
-import { setStaffSession } from '@/lib/auth';
+import { safeRedirectPath } from '@/lib/auth';
 import { orbApiClient } from '@/lib/api-client';
 import { getActiveBusinessConfig } from '@orb/config';
 
@@ -42,11 +41,9 @@ function StaffSignInContent() {
     setErrorMessage(null);
 
     try {
-      const res = await orbApiClient.login(email.trim(), password.trim());
+      const res = await orbApiClient.login(email.trim(), password);
       if (res?.user) {
-        setStaffSession(res.user, res.token);
-        const destination = searchParams?.get('redirect') || '/review';
-        router.push(destination);
+        router.push(safeRedirectPath(searchParams?.get('redirect')));
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Invalid email or password';
@@ -201,15 +198,6 @@ function StaffSignInContent() {
               </div>
             </div>
 
-            <div className="flex justify-end pt-0.5">
-              <button
-                type="button"
-                className="text-xs font-medium text-[#075E57] hover:underline"
-              >
-                Forgot password?
-              </button>
-            </div>
-
             <button
               type="submit"
               disabled={loading}
@@ -232,9 +220,7 @@ function StaffSignInContent() {
         {/* Bottom Footer */}
         <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 pt-6 border-t border-slate-100 gap-2">
           <span>© 2026 Orb</span>
-          <Link href="#" className="hover:text-slate-600 transition-colors">
-            Need access? Contact your administrator
-          </Link>
+          <span>Need access? Contact your administrator</span>
         </div>
       </div>
     </div>

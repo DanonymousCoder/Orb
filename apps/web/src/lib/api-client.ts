@@ -1,5 +1,29 @@
 import type { Application, ApplicationStatus, DocumentType, Document, StaffUser } from '@orb/shared';
 
+import { clearStaffSession, setStaffSession } from './auth';
+
+export type ApplicantApplication = Pick<Application, 'id' | 'status'>;
+
+export interface ApplicantInvite {
+  valid: boolean;
+  applicationId: string;
+  businessId: string;
+  status: ApplicationStatus;
+  decisionNote?: string;
+  requestedDocuments: DocumentType[];
+  replacedDocuments: DocumentType[];
+  documents: Array<{ id: string; type: DocumentType; fileName: string }>;
+  applicant: {
+    fullName: string;
+    phoneNumber?: string;
+    vehiclePlateNumber?: string;
+    plateLocked: boolean;
+    vehicleMake?: string;
+    vehicleYear?: string;
+    city?: string;
+  };
+}
+
 function resolveUrl(path: string): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   if (typeof window !== 'undefined') {
@@ -30,18 +54,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   };
-
-  // Forward bearer token fallback from localStorage if present
-  if (typeof window !== 'undefined') {
-    try {
-      const token = localStorage.getItem('orb_staff_token');
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-    } catch {
-      // ignore
-    }
-  }
 
   const response = await fetch(url, {
     ...options,
@@ -110,26 +122,45 @@ export const orbApiClient = {
   },
 
   /**
-   * Attach an uploaded document to an application.
+   * Attach an uploaded document to an application (applicant link token).
    */
   async attachDocument(
-    applicationIdOrToken: string,
+    token: string,
     document: {
       type: DocumentType;
       fileName: string;
-      mimeType: string;
-      perceptualHash?: string;
       /** Raw base64 or a data URL. Required by the API when it runs in live mode. */
       contentBase64?: string;
     },
-  ): Promise<{ message: string; document: Document; application: Application }> {
-    return request<{ message: string; document: Document; application: Application }>(
-      `/applications/${encodeURIComponent(applicationIdOrToken)}/documents`,
-      {
-        method: 'POST',
-        body: JSON.stringify(document),
-      },
-    );
+  ): Promise<{
+    message: string;
+    document: Pick<Document, 'id' | 'type' | 'fileName'>;
+    application: ApplicantApplication;
+  }> {
+    return request(`/applications/${encodeURIComponent(token)}/documents`, {
+      method: 'POST',
+      body: JSON.stringify(document),
+    });
+  },
+
+  /**
+   * Applicant confirms contact and vehicle details and consents to verification.
+   */
+  async saveApplicantDetails(
+    token: string,
+    details: {
+      phoneNumber: string;
+      vehiclePlateNumber?: string;
+      vehicleMake?: string;
+      vehicleYear?: string;
+      city?: string;
+      consent: boolean;
+    },
+  ): Promise<{ message: string; application: ApplicantApplication }> {
+    return request(`/applications/${encodeURIComponent(token)}/details`, {
+      method: 'POST',
+      body: JSON.stringify(details),
+    });
   },
 
   /**
@@ -137,10 +168,10 @@ export const orbApiClient = {
    * as "precheck_passed" or "in_review". Fails with 422 if required documents are missing.
    */
   async submitApplication(
-    applicationIdOrToken: string,
-  ): Promise<{ message: string; application: Application }> {
-    return request<{ message: string; application: Application }>(
-      `/applications/${encodeURIComponent(applicationIdOrToken)}/submit`,
+    token: string,
+  ): Promise<{ message: string; application: ApplicantApplication }> {
+    return request(
+      `/applications/${encodeURIComponent(token)}/submit`,
       // Fastify rejects an empty body when Content-Type is application/json
       { method: 'POST', body: JSON.stringify({}) },
     );
@@ -153,15 +184,39 @@ export const orbApiClient = {
     applicationId: string,
     decision: 'cleared' | 'needs_fix' | 'rejected',
     note?: string,
-    staffId?: string,
+    requestedDocuments?: DocumentType[],
   ): Promise<{ message: string; application: Application }> {
     return request<{ message: string; application: Application }>(
       `/applications/${encodeURIComponent(applicationId)}/decision`,
       {
         method: 'POST',
-        body: JSON.stringify({ decision, note, staffId }),
+        body: JSON.stringify({ decision, note, requestedDocuments }),
       },
     );
+  },
+
+  /**
+   * Save reviewer corrections to extracted fields; the API re-runs the checks.
+   */
+  async saveFields(
+    applicationId: string,
+    documentId: string,
+    fields: Array<{ name: string; value: string }>,
+  ): Promise<{ message: string; application: Application }> {
+    return request(
+      `/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(documentId)}/fields`,
+      { method: 'POST', body: JSON.stringify({ fields }) },
+    );
+  },
+
+  /**
+   * Give the applicant's link another 7 days.
+   */
+  async renewLink(applicationId: string): Promise<{ message: string; application: Application }> {
+    return request(`/applications/${encodeURIComponent(applicationId)}/renew-link`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   },
 
   /**
@@ -183,58 +238,29 @@ export const orbApiClient = {
    * Validate an applicant token for /apply/[token].
    * Rejects unknown (404), expired (410), or already-submitted (409) tokens with clear errors.
    */
-  async validateToken(token: string): Promise<{
-    valid: boolean;
-    applicationId: string;
-    businessId: string;
-    status: string;
-    applicant?: { fullName: string; phoneNumber?: string; vehiclePlateNumber?: string };
-    documents?: Array<{ id: string; type: string; fileName: string }>;
-    message?: string;
-  }> {
+  async validateToken(token: string): Promise<ApplicantInvite> {
     return request(`/apply/validate/${encodeURIComponent(token)}`);
   },
 
   /**
    * Staff login with email and password verified server-side against env variables.
    */
-  async login(
-    email: string,
-    password: string,
-  ): Promise<{ success: boolean; user: StaffUser; token: string }> {
-    const res = await request<{ success: boolean; user: StaffUser; token: string }>('/auth/login', {
+  async login(email: string, password: string): Promise<{ success: boolean; user: StaffUser }> {
+    const res = await request<{ success: boolean; user: StaffUser }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    if (res?.user && typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('orb_staff_user', JSON.stringify(res.user));
-        if (res.token) {
-          localStorage.setItem('orb_staff_token', res.token);
-        }
-      } catch {
-        // ignore
-      }
-    }
+    // The session itself lives in an HttpOnly cookie; only display details are kept
+    if (res?.user) setStaffSession(res.user);
     return res;
   },
 
   /**
-   * Staff logout.
+   * Staff logout. Throws if the server could not clear the session cookie.
    */
   async logout(): Promise<void> {
-    try {
-      await request('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
-    } finally {
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.removeItem('orb_staff_user');
-          localStorage.removeItem('orb_staff_token');
-        } catch {
-          // ignore
-        }
-      }
-    }
+    await request('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    clearStaffSession();
   },
 
   /**

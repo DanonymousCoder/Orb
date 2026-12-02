@@ -8,58 +8,58 @@ import { ScreenDocumentChecklist } from './ScreenDocumentChecklist';
 import { ScreenCaptureUpload } from './ScreenCaptureUpload';
 import { ScreenPreviewCheck } from './ScreenPreviewCheck';
 import { ScreenReviewSubmit, type ReviewSubmitDocument } from './ScreenReviewSubmit';
-import { ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { loadBusinessConfig } from '@orb/config';
 import type { DocumentType } from '@orb/shared';
+import { orbApiClient, type ApplicantInvite } from '@/lib/api-client';
 
 interface ApplicantFlowContainerProps {
-  token?: string;
-  initialStep?: number;
-  businessId?: string;
-  initialApplicant?: {
-    fullName?: string;
-    phoneNumber?: string;
-    vehiclePlateNumber?: string;
-  };
-  initialDocuments?: Array<{
-    id: string;
-    type: string;
-    fileName: string;
-  }>;
+  token: string;
+  invite: ApplicantInvite;
 }
 
 export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
-  token = '',
-  initialStep = 1,
-  businessId = 'wheelers',
-  initialApplicant,
-  initialDocuments = [],
+  token,
+  invite,
 }) => {
-  const config = loadBusinessConfig(businessId || 'wheelers');
-  const [currentStep, setCurrentStep] = useState<number>(initialStep);
+  const config = loadBusinessConfig(invite.businessId);
+  const needsFix = invite.status === 'needs_fix';
+  // A returning applicant with a fix request goes straight to the checklist
+  const firstStep = needsFix ? 3 : 1;
+  const [currentStep, setCurrentStep] = useState<number>(firstStep);
+  const [furthestStep, setFurthestStep] = useState<number>(firstStep);
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
   const [submissionResult, setSubmissionResult] = useState<{
     status: string;
     id: string;
   } | null>(null);
 
-  // Applicant details start empty or from staff invite only
+  const goToStep = (step: number) => {
+    setCurrentStep(step);
+    setFurthestStep((furthest) => Math.max(furthest, step));
+  };
+
+  // Applicant details start from the staff invite and anything saved earlier
   const [applicantData, setApplicantData] = useState({
-    fullName: initialApplicant?.fullName || '',
-    phoneNumber: initialApplicant?.phoneNumber || '',
-    plateNumber: initialApplicant?.vehiclePlateNumber || '',
-    make: '',
-    year: '',
-    city: '',
-    partnerName: config.displayName,
+    fullName: invite.applicant.fullName,
+    phoneNumber: invite.applicant.phoneNumber || '',
+    plateNumber: invite.applicant.vehiclePlateNumber || '',
+    make: invite.applicant.vehicleMake || '',
+    year: invite.applicant.vehicleYear || '',
+    city: invite.applicant.city || '',
   });
+
+  // Document types the reviewer asked for that have not been replaced yet
+  const [pendingFixes, setPendingFixes] = useState<DocumentType[]>(() =>
+    invite.requestedDocuments.filter((type) => !invite.replacedDocuments.includes(type)),
+  );
 
   // Uploaded documents state (maps document type to uploaded metadata)
   const [uploadedDocs, setUploadedDocs] = useState<
     Record<string, { id: string; fileName: string; previewUrl?: string }>
   >(() => {
     const initial: Record<string, { id: string; fileName: string; previewUrl?: string }> = {};
-    for (const d of initialDocuments) {
+    for (const d of invite.documents) {
       initial[d.type] = { id: d.id, fileName: d.fileName };
     }
     return initial;
@@ -93,7 +93,11 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
       title: rule.label,
       label: rule.label,
       required: rule.required,
-      status: uploaded ? ('uploaded' as const) : ('not_started' as const),
+      status: pendingFixes.includes(rule.type as DocumentType)
+        ? ('needs_fix' as const)
+        : uploaded
+          ? ('uploaded' as const)
+          : ('not_started' as const),
       iconType,
       fileName: uploaded?.fileName,
       previewUrl: uploaded?.previewUrl,
@@ -110,7 +114,8 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
 
   const requiredDocs = checklistDocuments.filter((d) => d.required);
   const completedRequiredCount = requiredDocs.filter((d) => d.status === 'uploaded').length;
-  const allRequiredDone = completedRequiredCount === requiredDocs.length;
+  const allRequiredDone =
+    completedRequiredCount === requiredDocs.length && pendingFixes.length === 0;
 
   const STEPS = [
     { step: 1, label: '1 · Welcome' },
@@ -129,11 +134,9 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
           {STEPS.map(({ step, label }) => (
             <button
               key={step}
-              onClick={() => {
-                setIsSubmitted(false);
-                setCurrentStep(step);
-              }}
-              className={`px-2 py-0.5 rounded-full transition-all text-[11px] font-medium whitespace-nowrap ${
+              onClick={() => setCurrentStep(step)}
+              disabled={isSubmitted || step > furthestStep}
+              className={`px-2 py-0.5 rounded-full transition-all text-[11px] font-medium whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                 currentStep === step && !isSubmitted
                   ? 'bg-[#075E57] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -160,6 +163,25 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
         {/* Figma Header */}
         <OrbHeader partnerName={config.displayName} />
 
+        {needsFix && !isSubmitted && (
+          <div className="mx-6 mt-4 p-4 rounded-[12px] bg-[#FEF3C7] border border-[#FDE68A] text-[#92400E] text-[13px] space-y-1.5">
+            <p className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{config.displayName} asked you to fix something</span>
+            </p>
+            {invite.decisionNote && <p className="whitespace-pre-line">{invite.decisionNote}</p>}
+            {pendingFixes.length > 0 && (
+              <p className="font-medium">
+                Upload again:{' '}
+                {checklistDocuments
+                  .filter((d) => d.status === 'needs_fix')
+                  .map((d) => d.label)
+                  .join(', ')}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Success View if Submitted */}
         {isSubmitted ? (
           <div className="flex flex-col flex-1 justify-center items-center px-6 py-12 text-center space-y-4">
@@ -176,17 +198,13 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
             <h2 className="text-2xl font-bold text-slate-900">
               {submissionResult?.status === 'precheck_passed'
                 ? 'Pre-check Passed!'
-                : submissionResult?.status === 'cleared'
-                  ? 'Application Cleared!'
-                  : 'Application Submitted!'}
+                : 'Application Submitted!'}
             </h2>
 
             <p className="text-sm text-slate-600 max-w-xs leading-relaxed">
               {submissionResult?.status === 'precheck_passed'
-                ? `All pre-checks passed cleanly. Your application is queued for final staff approval.`
-                : submissionResult?.status === 'cleared'
-                  ? `All checks passed. You are verified and ready to drive for ${config.displayName}.`
-                  : `Your documents have been encrypted and sent to ${config.displayName} for staff review.`}
+                ? `All pre-checks passed. Your application is queued for final staff approval.`
+                : `Your documents have been sent to ${config.displayName} for staff review.`}
             </p>
 
             {submissionResult?.id && (
@@ -194,27 +212,6 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 Reference ID: {submissionResult.id}
               </p>
             )}
-
-            <div className="pt-4 w-full space-y-2">
-              {submissionResult?.id && (
-                <a
-                  href={`/review/${submissionResult.id}`}
-                  className="block w-full py-3 px-4 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white font-medium text-xs text-center transition-colors shadow-sm"
-                >
-                  Open in Staff Review Queue →
-                </a>
-              )}
-
-              <button
-                onClick={() => {
-                  setIsSubmitted(false);
-                  setCurrentStep(1);
-                }}
-                className="text-xs text-slate-500 hover:text-slate-700 font-medium pt-2 block mx-auto"
-              >
-                Start Over
-              </button>
-            </div>
           </div>
         ) : (
           <>
@@ -222,7 +219,8 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
             {currentStep === 1 && (
               <ScreenWelcome
                 partnerName={config.displayName}
-                onStart={() => setCurrentStep(2)}
+                requiredDocuments={config.requiredDocuments}
+                onStart={() => goToStep(2)}
               />
             )}
 
@@ -236,17 +234,26 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 initialMake={applicantData.make}
                 initialYear={applicantData.year}
                 initialCity={applicantData.city}
-                onContinue={(details) => {
+                nameLocked={Boolean(invite.applicant.fullName)}
+                plateLocked={invite.applicant.plateLocked}
+                onContinue={async (details) => {
+                  await orbApiClient.saveApplicantDetails(token, {
+                    phoneNumber: details.phoneNumber,
+                    vehiclePlateNumber: details.plateNumber,
+                    vehicleMake: details.vehicleMake,
+                    vehicleYear: details.vehicleYear,
+                    city: details.city,
+                    consent: details.agreed,
+                  });
                   setApplicantData((prev) => ({
                     ...prev,
-                    fullName: details.fullName,
                     phoneNumber: details.phoneNumber,
                     plateNumber: details.plateNumber || '',
                     make: details.vehicleMake || '',
                     year: details.vehicleYear || '',
                     city: details.city || '',
                   }));
-                  setCurrentStep(3);
+                  goToStep(3);
                 }}
               />
             )}
@@ -259,18 +266,18 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 documents={checklistDocuments}
                 onSelectDocument={(id) => {
                   setActiveDocType(id as DocumentType);
-                  setCurrentStep(4);
+                  goToStep(4);
                 }}
                 onPrimaryAction={() => {
                   if (allRequiredDone) {
-                    setCurrentStep(6);
+                    goToStep(6);
                   } else {
                     const firstUnfinished =
                       requiredDocs.find((d) => d.status !== 'uploaded') || requiredDocs[0];
                     if (firstUnfinished) {
                       setActiveDocType(firstUnfinished.type as DocumentType);
                     }
-                    setCurrentStep(4);
+                    goToStep(4);
                   }
                 }}
               />
@@ -285,6 +292,7 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 documentType={activeDocRule.type}
                 onUploadComplete={(result) => {
                   if (result) {
+                    setPendingFixes((prev) => prev.filter((t) => t !== activeDocRule.type));
                     setUploadedDocs((prev) => ({
                       ...prev,
                       [activeDocRule.type]: {
@@ -294,7 +302,7 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                       },
                     }));
                   }
-                  setCurrentStep(5);
+                  goToStep(5);
                 }}
               />
             )}
@@ -309,12 +317,12 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 totalCount={checklistDocuments.length}
                 onUsePhoto={() => {
                   if (allRequiredDone) {
-                    setCurrentStep(6);
+                    goToStep(6);
                   } else {
-                    setCurrentStep(3);
+                    goToStep(3);
                   }
                 }}
-                onRetake={() => setCurrentStep(4)}
+                onRetake={() => goToStep(4)}
               />
             )}
 

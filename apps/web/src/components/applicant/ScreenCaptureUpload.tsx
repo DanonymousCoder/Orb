@@ -110,6 +110,8 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    // Clear the input so choosing the same file again (a retry) still fires
+    e.target.value = '';
 
     setUploadedFileName(file.name);
     setUploadError(null);
@@ -127,7 +129,6 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
       await orbApiClient.attachDocument(token, {
         type: documentType,
         fileName: file.name,
-        mimeType: 'image/jpeg',
         contentBase64: base64,
       });
 
@@ -162,13 +163,13 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
         {/* Section Heading */}
         <div className="space-y-1.5">
           <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
-            04 / 07 · DOCUMENT UPLOAD
+            04 / 06 · DOCUMENT UPLOAD
           </p>
           <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
             {documentName}
           </h1>
           <p className="text-[15px] sm:text-[16px] text-slate-600 leading-relaxed">
-            Capture the front of your permit clearly so we can review it quickly.
+            Capture the front of the document clearly so we can review it quickly.
           </p>
         </div>
 
@@ -192,7 +193,7 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
         {/* Capture Frame Section */}
         <div className="space-y-3">
           <div className="flex items-center justify-between text-[15px] font-semibold text-slate-900">
-            <span>Capture your permit</span>
+            <span>Capture your document</span>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -223,10 +224,10 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
                 <BadgeCheck className="w-5 h-5 text-[#075E57]" strokeWidth={2} />
                 <div>
                   <p className="text-[10px] font-semibold tracking-wider uppercase text-slate-400 leading-none">
-                    LAGOS STATE GOVERNMENT
+                    YOUR DOCUMENT
                   </p>
-                  <p className="text-[13px] font-bold text-slate-900 tracking-tight leading-snug">
-                    HACKNEY PERMIT
+                  <p className="text-[13px] font-bold text-slate-900 tracking-tight leading-snug uppercase">
+                    {documentName}
                   </p>
                 </div>
               </div>
@@ -240,7 +241,6 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
                 </div>
                 <div className="space-y-0.5 text-xs">
                   <p className="font-bold text-slate-900 uppercase text-[12px]">{applicantName}</p>
-                  <p className="text-slate-500 font-mono text-[10px]">PERMIT LAG-HP-2025</p>
                   <p className="text-slate-500 font-mono text-[10px] truncate max-w-[200px]">{vehicleInfo}</p>
                 </div>
               </div>
@@ -257,7 +257,7 @@ export const ScreenCaptureUpload: React.FC<ScreenCaptureUploadProps> = ({
                 Lay it flat, good light, all four corners visible
               </p>
               <p className="text-[13px] text-slate-600 leading-snug">
-                Keep the permit centred and avoid glare, shadows or cropped edges.
+                Keep the document centred and avoid glare, shadows or cropped edges.
               </p>
             </div>
           </div>
