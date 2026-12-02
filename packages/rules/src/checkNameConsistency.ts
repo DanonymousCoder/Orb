@@ -79,17 +79,30 @@ export function checkNameConsistency(
     };
   }
 
-  // Check token containment / partial overlap (e.g., middle name omitted: "Adaeze Grace Okafor" vs "Adaeze Okafor")
+  const setA = new Set(tokensA);
   const setB = new Set(tokensB);
-  const shared = tokensA.filter((t) => setB.has(t));
+  const shared = [...setA].filter((t) => setB.has(t));
 
-  const minTokens = Math.min(tokensA.length, tokensB.length);
-  if (minTokens >= 2 && shared.length >= 2) {
+  if (shared.length >= 2) {
+    // One name contained in the other (e.g. middle name omitted: "Adaeze Grace Okafor"
+    // vs "Adaeze Okafor") is the same person written two ways.
+    if (shared.length === Math.min(setA.size, setB.size)) {
+      return {
+        id: 'check-name-partial-pass',
+        label,
+        status: 'pass',
+        reason: `Names share primary components: "${nameA}" and "${nameB}"`,
+        source: 'rule',
+      };
+    }
+
+    // Each name carries a part the other lacks (e.g. relatives sharing two names):
+    // only a person can decide.
     return {
-      id: 'check-name-partial-pass',
+      id: 'check-name-partial-review',
       label,
-      status: 'pass',
-      reason: `Names share primary components: "${nameA}" and "${nameB}"`,
+      status: 'warning',
+      reason: `Names only partly match, confirm this is the same person: "${nameA}" vs "${nameB}"`,
       source: 'rule',
     };
   }

@@ -22,6 +22,8 @@ export interface Document {
   mimeType: string;
   storagePath: string;
   perceptualHash?: string;
+  /** SHA-256 of the stored file bytes. */
+  contentHash?: string;
   uploadedAt: string;
   extractedFields: ExtractedField[];
 }

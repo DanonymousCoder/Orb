@@ -32,3 +32,19 @@ describe('checkNameConsistency', () => {
     expect(result.status).toBe('pass');
   });
 });
+
+describe('checkNameConsistency partial matches', () => {
+  it('passes when only a middle name is omitted', () => {
+    expect(checkNameConsistency('Adaeze Grace Okafor', 'Okafor Adaeze').status).toBe('pass');
+  });
+
+  it('asks for review when each name has a part the other lacks', () => {
+    expect(checkNameConsistency('Musa Ibrahim Bello', 'Aisha Ibrahim Bello').status).toBe(
+      'warning',
+    );
+  });
+
+  it('does not count a repeated word twice', () => {
+    expect(checkNameConsistency('Bello Bello', 'Musa Bello').status).toBe('fail');
+  });
+});

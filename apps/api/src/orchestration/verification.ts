@@ -240,6 +240,7 @@ export async function runVerification(
           detectReusedImage(doc.perceptualHash, priorHashes, {
             maxHammingDistance: rules.maxPerceptualHammingDistance,
             label: `Image reuse: ${rule.label}`,
+            contentHash: doc.contentHash,
           }),
           doc.id,
         ),
