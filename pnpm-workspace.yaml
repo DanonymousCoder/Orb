@@ -7,3 +7,10 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   simple-git-hooks: true
+
+# Patched versions of transitive dependencies flagged by `pnpm audit`
+overrides:
+  postcss@<8.5.23: ^8.5.23
+  ws@>=8.0.0 <8.23.0: ^8.23.0
+  fast-uri@>=3.0.0 <3.1.9: ^3.1.9
+  fast-uri@>=4.0.0 <4.2.3: ^4.2.3
