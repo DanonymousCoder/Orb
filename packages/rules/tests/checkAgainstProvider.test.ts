@@ -41,3 +41,14 @@ describe('checkAgainstProvider', () => {
     expect(result.reason).toContain('does not match official registry record');
   });
 });
+
+describe('checkAgainstProvider expiry', () => {
+  it('fails an expired registry record even when the number matches', () => {
+    const result = checkAgainstProvider(
+      [{ name: 'licence_number', value: 'AAA1', confidence: 1 }],
+      { licenceNumber: 'AAA1', status: 'expired' },
+    );
+    expect(result.status).toBe('fail');
+    expect(result.id).toBe('check-provider-expired');
+  });
+});

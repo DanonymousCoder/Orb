@@ -51,6 +51,16 @@ export function checkAgainstProvider(
     };
   }
 
+  if (providerData.status === 'expired') {
+    return {
+      id: 'check-provider-expired',
+      label,
+      status: 'fail',
+      reason: 'Registry record status is expired',
+      source: 'provider',
+    };
+  }
+
   const extractedField = extractedFields.find(
     (f) =>
       f.name.toLowerCase() === primaryFieldName.toLowerCase() ||

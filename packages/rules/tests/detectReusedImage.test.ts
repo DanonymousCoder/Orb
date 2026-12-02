@@ -44,3 +44,23 @@ describe('detectReusedImage', () => {
     expect(result.reason).toContain('Near-identical duplicate document detected');
   });
 });
+
+describe('detectReusedImage with file digests', () => {
+  const seen = [
+    { hash: 'ffff0000', contentHash: 'aaa', applicationId: 'app-1', applicantName: 'Someone' },
+  ];
+
+  it('fails the identical file without naming the other applicant', () => {
+    const result = detectReusedImage(undefined, seen, { contentHash: 'aaa' });
+    expect(result.status).toBe('fail');
+    expect(result.reason).not.toContain('Someone');
+  });
+
+  it('only warns when different files look alike', () => {
+    expect(detectReusedImage('ffff0001', seen, { contentHash: 'bbb' }).status).toBe('warning');
+  });
+
+  it('warns when an image could not be fingerprinted', () => {
+    expect(detectReusedImage(undefined, seen, { contentHash: 'bbb' }).status).toBe('warning');
+  });
+});

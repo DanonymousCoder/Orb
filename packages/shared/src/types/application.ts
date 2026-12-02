@@ -1,5 +1,5 @@
 import type { ApplicationStatus, RiskLevel } from './status.js';
-import type { Document } from './document.js';
+import type { Document, DocumentType } from './document.js';
 import type { CheckResult } from './check.js';
 import type { AuditEvent } from './audit.js';
 
@@ -9,6 +9,12 @@ export interface Applicant {
   phoneNumber: string;
   email?: string;
   vehiclePlateNumber?: string;
+  /** True when the applicant supplied the plate (staff left it blank), so they may correct it. */
+  plateProvidedByApplicant?: boolean;
+  vehicleMake?: string;
+  vehicleYear?: string;
+  city?: string;
+  consentedAt?: string;
 }
 
 export interface Application {
@@ -25,6 +31,10 @@ export interface Application {
   createdAt: string;
   updatedAt: string;
   decisionNote?: string;
+  /** Document types the reviewer asked to be uploaded again (status needs_fix). */
+  requestedDocuments?: DocumentType[];
+  /** Ids of the documents that existed when the fix was requested. */
+  documentIdsAtFixRequest?: string[];
   reviewedBy?: string;
   reviewedAt?: string;
   reviewDurationMinutes?: number;

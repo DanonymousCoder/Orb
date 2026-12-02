@@ -6,6 +6,8 @@ export interface PreviouslySeenHashRecord {
   documentId?: string;
   documentType?: string;
   applicantName?: string;
+  /** Digest of the file bytes, when known. */
+  contentHash?: string;
 }
 
 export interface DetectReusedImageOptions {
@@ -13,6 +15,8 @@ export interface DetectReusedImageOptions {
   maxHammingDistance?: number;
   /** Custom check label. Defaults to 'Image Reuse / Fraud Detection'. */
   label?: string;
+  /** Digest of the current file bytes. Identical digests mean the very same file. */
+  contentHash?: string;
 }
 
 /**
@@ -42,54 +46,83 @@ export function computeHexHammingDistance(hashA: string, hashB: string): number 
 }
 
 /**
- * Pure function: compares a document's perceptual image hash against previously seen hashes
+ * Pure function: compares a document's fingerprints against previously seen documents
  * to detect fraudulent reuse of receipts, certificates, or vehicle papers.
+ *
+ * Reasons never name the other applicant: they can reach people who must not see it.
+ *
+ * When both sides carry a content digest and the digests differ, a close perceptual
+ * match only warns, because two different documents printed on the same template
+ * can look alike. Without digests, a close perceptual match fails.
  */
 export function detectReusedImage(
   currentHash: string | undefined,
   previouslySeenHashes: PreviouslySeenHashRecord[] = [],
   options: DetectReusedImageOptions = {},
 ): CheckResult {
-  const { maxHammingDistance = 5, label = 'Image Reuse Detection' } = options;
+  const { maxHammingDistance = 5, label = 'Image Reuse Detection', contentHash } = options;
+
+  if (contentHash) {
+    const sameFile = previouslySeenHashes.find((r) => r.contentHash === contentHash);
+    if (sameFile) {
+      return {
+        id: 'check-reused-image-exact',
+        label,
+        status: 'fail',
+        reason: `Exact identical image previously submitted in application ${sameFile.applicationId}`,
+        source: 'rule',
+      };
+    }
+  }
 
   if (!currentHash || !currentHash.trim()) {
     return {
       id: 'check-reused-image-no-hash',
       label,
-      status: 'pass',
-      reason: 'No perceptual fingerprint available for image comparison',
+      status: 'warning',
+      reason: 'This file could not be fingerprinted, so image reuse was not checked',
       source: 'rule',
     };
   }
 
   const cleanCurrent = currentHash.trim().toLowerCase().replace(/^0x/, '');
+  let lookalike: CheckResult | undefined;
 
   for (const record of previouslySeenHashes) {
+    if (!record.hash) continue;
     const cleanRecord = record.hash.trim().toLowerCase().replace(/^0x/, '');
     const distance = computeHexHammingDistance(cleanCurrent, cleanRecord);
+    if (distance > maxHammingDistance) continue;
 
-    if (distance === 0) {
-      const applicantRef = record.applicantName ? ` (${record.applicantName})` : '';
-      return {
-        id: 'check-reused-image-exact',
+    if (contentHash && record.contentHash) {
+      lookalike ??= {
+        id: 'check-reused-image-lookalike',
         label,
-        status: 'fail',
-        reason: `Exact identical image previously submitted in application ${record.applicationId}${applicantRef}`,
+        status: 'warning',
+        reason: `Image looks very similar to one in application ${record.applicationId}; compare them before approving`,
         source: 'rule',
       };
+      continue;
     }
 
-    if (distance <= maxHammingDistance) {
-      const applicantRef = record.applicantName ? ` (${record.applicantName})` : '';
-      return {
-        id: 'check-reused-image-similar',
-        label,
-        status: 'fail',
-        reason: `Near-identical duplicate document detected (Hamming distance ${distance}) matching application ${record.applicationId}${applicantRef}`,
-        source: 'rule',
-      };
-    }
+    return distance === 0
+      ? {
+          id: 'check-reused-image-exact',
+          label,
+          status: 'fail',
+          reason: `Exact identical image previously submitted in application ${record.applicationId}`,
+          source: 'rule',
+        }
+      : {
+          id: 'check-reused-image-similar',
+          label,
+          status: 'fail',
+          reason: `Near-identical duplicate document detected (Hamming distance ${distance}) matching application ${record.applicationId}`,
+          source: 'rule',
+        };
   }
+
+  if (lookalike) return lookalike;
 
   return {
     id: 'check-reused-image-unique',
