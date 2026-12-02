@@ -41,7 +41,7 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
         {/* Section Heading */}
         <div className="space-y-2.5">
           <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
-            01 / 07 · WELCOME TO ORB
+            01 / 06 · WELCOME TO ORB
           </p>
           <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
             Verify your documents in about 10 minutes

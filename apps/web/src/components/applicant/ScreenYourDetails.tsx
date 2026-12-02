@@ -17,7 +17,10 @@ interface ScreenYourDetailsProps {
     vehicleYear?: string;
     city?: string;
     agreed: boolean;
-  }) => void;
+  }) => Promise<void>;
+  /** The name and plate staff entered are what documents are checked against. */
+  nameLocked?: boolean;
+  plateLocked?: boolean;
   partnerName?: string;
   initialName?: string;
   initialPhone?: string;
@@ -36,6 +39,8 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
   initialMake = '',
   initialYear = '',
   initialCity = '',
+  nameLocked = false,
+  plateLocked = false,
 }) => {
   const [fullName, setFullName] = useState(initialName);
   const [phoneNumber, setPhoneNumber] = useState(initialPhone);
@@ -45,12 +50,18 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
   const [city, setCity] = useState(initialCity);
   const [agreed, setAgreed] = useState(false);
 
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const isFormValid = agreed && fullName.trim().length > 0 && phoneNumber.trim().length > 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isFormValid) {
-      onContinue({
+    if (!isFormValid || isSaving) return;
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      await onContinue({
         fullName: fullName.trim(),
         phoneNumber: phoneNumber.trim(),
         plateNumber: plateNumber.trim(),
@@ -59,6 +70,9 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
         city: city.trim(),
         agreed,
       });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Your details could not be saved.');
+      setIsSaving(false);
     }
   };
 
@@ -69,13 +83,15 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
         {/* Section Heading */}
         <div className="space-y-2">
           <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
-            02 / 07 · YOUR DETAILS
+            02 / 06 · YOUR DETAILS
           </p>
           <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
             Your details
           </h1>
           <p className="text-[15px] sm:text-[16px] text-slate-600 leading-relaxed">
-            Use the same name that appears on your driver’s licence.
+            {nameLocked
+              ? 'Check these details. If your name is wrong, contact the company that invited you.'
+              : 'Use the same name that appears on your documents.'}
           </p>
         </div>
 
@@ -90,8 +106,9 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
+              readOnly={nameLocked}
               placeholder="e.g. Full Legal Name"
-              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+              className="read-only:bg-slate-50 read-only:text-slate-500 w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
             />
           </div>
 
@@ -121,8 +138,9 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
               type="text"
               value={plateNumber}
               onChange={(e) => setPlateNumber(e.target.value)}
+              readOnly={plateLocked}
               placeholder="e.g. KJA-428AA"
-              className="w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] uppercase placeholder:text-slate-400 placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
+              className="read-only:bg-slate-50 read-only:text-slate-500 w-full h-14 px-4 rounded-[12px] border border-slate-200 bg-white text-slate-900 text-[16px] uppercase placeholder:text-slate-400 placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#075E57]/20 focus:border-[#075E57] transition-all"
             />
           </div>
 
@@ -236,7 +254,17 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
 
       {/* Sticky Bottom Actions */}
       <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
-        <Button onClick={handleSubmit} disabled={!isFormValid} variant="primary">
+        {saveError && (
+          <p role="alert" className="text-center text-[13px] text-rose-700">
+            {saveError}
+          </p>
+        )}
+        <Button
+          onClick={handleSubmit}
+          disabled={!isFormValid}
+          isLoading={isSaving}
+          variant="primary"
+        >
           Continue
         </Button>
         <p className="text-center text-[13px] text-slate-500 font-normal">

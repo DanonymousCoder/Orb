@@ -33,7 +33,7 @@ export const ScreenPreviewCheck: React.FC<ScreenPreviewCheckProps> = ({
         {/* Section Heading */}
         <div className="space-y-1.5">
           <p className="text-[13px] font-semibold tracking-wider text-[#075E57] uppercase font-sans">
-            05 / 07 · PREVIEW AND CHECK
+            05 / 06 · PREVIEW AND CHECK
           </p>
           <h1 className="text-[28px] sm:text-[30px] font-semibold text-slate-900 leading-[1.18] tracking-tight">
             Preview your {documentName.toLowerCase()}
