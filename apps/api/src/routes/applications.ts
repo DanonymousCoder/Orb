@@ -119,6 +119,39 @@ const LINK_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_NOTE_LENGTH = 2000;
 const MAX_FIELD_LENGTH = 300;
 const MAX_DETAIL_LENGTH = 100;
+const MAX_NAME_LENGTH = 120;
+const MAX_PHONE_LENGTH = 40;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PLATE_LENGTH = 20;
+const MAX_FILE_NAME_LENGTH = 200;
+/** Far more than any retake or fix loop needs; stops one link filling storage. */
+const MAX_DOCUMENTS_PER_APPLICATION = 40;
+const TOO_MANY_DOCUMENTS = 'This application has reached its upload limit. Please contact the company.';
+
+/** Why a staff-entered applicant field is unusable, or undefined when it is fine. */
+function applicantFieldError(body: {
+  fullName?: unknown;
+  phoneNumber?: unknown;
+  email?: unknown;
+  vehiclePlateNumber?: unknown;
+}): string | undefined {
+  const { fullName, phoneNumber, email, vehiclePlateNumber } = body;
+  const fits = (value: unknown, max: number): value is string =>
+    typeof value === 'string' && value.trim().length <= max;
+  if (!fits(fullName, MAX_NAME_LENGTH) || !/\p{L}/u.test(fullName)) {
+    return `fullName must be a name of at most ${MAX_NAME_LENGTH} characters`;
+  }
+  if (!fits(phoneNumber, MAX_PHONE_LENGTH) || !/\d/.test(phoneNumber)) {
+    return `phoneNumber must be a phone number of at most ${MAX_PHONE_LENGTH} characters`;
+  }
+  if (email != null && !fits(email, MAX_EMAIL_LENGTH)) {
+    return `email must be text of at most ${MAX_EMAIL_LENGTH} characters`;
+  }
+  if (vehiclePlateNumber != null && !fits(vehiclePlateNumber, MAX_PLATE_LENGTH)) {
+    return `vehiclePlateNumber must be text of at most ${MAX_PLATE_LENGTH} characters`;
+  }
+  return undefined;
+}
 
 function findApplication(idOrToken: string): Application | undefined {
   return (
@@ -363,8 +396,17 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     for (const key of keys) {
       const value = body[key];
       if (value === undefined) continue;
-      if (typeof value !== 'string' || value.length > MAX_DETAIL_LENGTH) {
-        return reply.badRequest(`${key} must be text of at most ${MAX_DETAIL_LENGTH} characters`);
+      const max =
+        key === 'phoneNumber'
+          ? MAX_PHONE_LENGTH
+          : key === 'vehiclePlateNumber'
+            ? MAX_PLATE_LENGTH
+            : MAX_DETAIL_LENGTH;
+      if (typeof value !== 'string' || value.trim().length > max) {
+        return reply.badRequest(`${key} must be text of at most ${max} characters`);
+      }
+      if (key === 'phoneNumber' && value.trim() && !/\d/.test(value)) {
+        return reply.badRequest('phoneNumber must be a phone number');
       }
       values[key] = value.trim();
     }
@@ -503,6 +545,11 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.badRequest('businessId, fullName, and phoneNumber are required');
     }
 
+    const invalid = applicantFieldError(req.body);
+    if (invalid || typeof businessId !== 'string') {
+      return reply.badRequest(invalid ?? 'businessId must be text');
+    }
+
     let canonicalBusinessId: string;
     try {
       canonicalBusinessId = loadBusinessConfig(businessId).id;
@@ -524,9 +571,9 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       businessId: canonicalBusinessId,
       applicant: {
         id: `usr-${crypto.randomUUID()}`,
-        fullName,
-        phoneNumber,
-        email,
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        email: email?.trim() || undefined,
         vehiclePlateNumber: vehiclePlateNumber?.trim() || undefined,
       },
       status: 'draft',
@@ -564,8 +611,11 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     const app = editableByApplicant(reply, req.params.id, unauthorized);
     if (!app) return reply;
 
-    const { type, fileName, contentBase64 } = req.body || {};
-    if (!type || typeof fileName !== 'string' || !fileName) {
+    const { type, contentBase64 } = req.body || {};
+    // The end of a long name is kept, so the extension survives
+    const fileName =
+      typeof req.body?.fileName === 'string' ? req.body.fileName.slice(-MAX_FILE_NAME_LENGTH) : '';
+    if (!type || !fileName) {
       return reply.badRequest('Document type and fileName are required');
     }
     if (!isDocumentType(type)) {
@@ -573,6 +623,10 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     }
     if (contentBase64 != null && typeof contentBase64 !== 'string') {
       return reply.badRequest('Document content must be a base64 string');
+    }
+
+    if (app.documents.length >= MAX_DOCUMENTS_PER_APPLICATION) {
+      return reply.conflict(TOO_MANY_DOCUMENTS);
     }
 
     // Only stub mode accepts an upload without bytes; live extraction rejects it below
@@ -631,6 +685,9 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Extraction takes a while: the application may have been submitted meanwhile
     if (!editableByApplicant(reply, req.params.id, unauthorized)) return reply;
+    if (app.documents.length >= MAX_DOCUMENTS_PER_APPLICATION) {
+      return reply.conflict(TOO_MANY_DOCUMENTS);
+    }
 
     const now = new Date().toISOString();
     const newDoc: Document = {

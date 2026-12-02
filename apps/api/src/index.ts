@@ -19,6 +19,10 @@ async function start() {
   try {
     assertStaffAuthConfigured();
     getSessionSecret(); // throws in production when no private secret is configured
+    if (process.env.API_MODE === 'live' && !process.env.GEMINI_API_KEY?.trim()) {
+      // Otherwise every upload would just tell the applicant to retake the photo
+      throw new Error('API_MODE=live requires GEMINI_API_KEY');
+    }
     const restored = await loadApplications();
     await app.listen({ port, host });
     app.log.info(`🚀 Orb Fastify API service listening on http://${host}:${port}`);
