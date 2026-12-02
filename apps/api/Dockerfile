@@ -22,7 +22,7 @@ COPY packages/config/package.json ./packages/config/
 COPY apps/api/package.json ./apps/api/
 
 # Install all workspace dependencies
-RUN pnpm install --frozen-lockfile=false
+RUN pnpm install --frozen-lockfile
 
 # Copy sources
 COPY packages/shared/ ./packages/shared/
@@ -35,6 +35,9 @@ RUN pnpm --filter @orb/shared build
 RUN pnpm --filter @orb/rules build
 RUN pnpm --filter @orb/config build
 RUN pnpm --filter @orb/api build
+
+# Reinstall without development dependencies for the runtime image
+RUN CI=true pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # ------------------------------------------------------------------------------
 # Stage 2: Production Runner
