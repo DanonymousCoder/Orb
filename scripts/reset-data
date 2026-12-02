@@ -7,6 +7,8 @@
  * The API must be started with ENABLE_RESET=true, and STAFF_EMAIL / STAFF_PASSWORD
  * (from the environment or .env) must belong to a reviewer with access to every business.
  *
+ * That account needs STAFF_ROLE=Admin.
+ *
  * Usage:
  *   ./scripts/reset-data          asks for confirmation
  *   ./scripts/reset-data --yes    no prompt (required when not run in a terminal)
@@ -65,6 +67,6 @@ try {
   console.log(`✓ ${result.message}`);
 } catch (err) {
   console.error(`Reset failed: ${err.message}`);
-  console.error('Check that the API is running with ENABLE_RESET=true.');
+  console.error('Check that the API is running with ENABLE_RESET=true and that STAFF_ROLE is Admin.');
   process.exit(1);
 }

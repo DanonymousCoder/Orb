@@ -23,7 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
-import type { Application } from '@orb/shared';
+import { staffAccess, type Application } from '@orb/shared';
+import { getStaffSession } from '@/lib/auth';
 import { formatDate, formatTime } from '@/lib/format';
 
 interface QueueItem {
@@ -225,9 +226,11 @@ export default function ApplicationReviewQueuePage() {
   } | null>(null);
   const [hasCopiedLink, setHasCopiedLink] = useState(false);
   const [currentDateStr, setCurrentDateStr] = useState('');
+  const [readOnly, setReadOnly] = useState(false);
 
   useEffect(() => {
     setCurrentDateStr(`${formatDate(new Date().toISOString())} · WAT`);
+    setReadOnly(staffAccess(getStaffSession()?.role) === 'read');
   }, []);
 
   const loadLiveApplications = useCallback(async () => {
@@ -424,14 +427,16 @@ export default function ApplicationReviewQueuePage() {
             <span>{currentDateStr || 'WAT'}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsInviteModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Create invite</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setIsInviteModalOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors shrink-0"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Create invite</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -642,14 +647,16 @@ export default function ApplicationReviewQueuePage() {
                     <Inbox className="w-10 h-10 text-slate-300 mx-auto mb-3" />
                     <p className="text-base font-semibold text-slate-800">No applications yet</p>
                     <p className="text-xs text-slate-500 mt-1 mb-4">Create an invite to get started.</p>
-                    <button
-                      type="button"
-                      onClick={() => setIsInviteModalOpen(true)}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors"
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      <span>Create invite</span>
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setIsInviteModalOpen(true)}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold shadow-xs transition-colors"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>Create invite</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : filteredItems.length === 0 ? (
