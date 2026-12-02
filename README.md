@@ -68,6 +68,7 @@ cp .env.example .env
 Key environment variables:
 - `API_ORIGIN`: **Required in production.** Next.js rewrites proxy browser requests from `/api/*` on the web origin to this destination API origin (e.g., `https://api.orb.ng` in production, or `http://localhost:3001` in local development). If `API_ORIGIN` is missing when building for production (`NODE_ENV=production`), the Next.js build will fail with a clear explanatory error.
 - `SESSION_SECRET`: Signs staff sessions (API only). In production the API refuses to start without a private value of at least 32 characters. Sessions last 12 hours.
+- Staff roles: `Viewer` and `Auditor` are read-only, `Admin` may also wipe data with `scripts/reset-data`, and any other role reviews applications. Signing out ends the session on the server.
 - `TRUST_PROXY_HOPS`: Number of reverse proxies in front of the API, used to find the client address for rate limits.
 - `STORAGE_MODE` / `DATA_DIR`: `file` keeps documents and applications on local disk; a configured bucket does the same in Cloud Storage. Run a single API instance (set Cloud Run max instances to 1), because applications are saved as one snapshot, not in a database.
 - `RATE_LIMIT_*`: Optional overrides for rate limiting (`RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_VALIDATE_MAX`, etc.).
@@ -129,6 +130,7 @@ Reusing a file across cases is itself reported as image reuse.
 | `pnpm demo`          | Builds everything and runs API (node) + Web (next start)       |
 | `pnpm run build`     | Compiles all packages and applications                         |
 | `pnpm run test`      | Runs all Vitest test suites (pure rule tests and config tests) |
+| `pnpm run test:e2e`  | Browser journey (needs Chrome and a build with `API_ORIGIN=http://localhost:3911`) |
 | `pnpm run test:set`  | Runs batch verification test set (`scripts/run-test-set`)      |
 | `pnpm run typecheck` | Runs strict TypeScript typechecks across the entire repository |
 | `pnpm run lint`      | Lints all code using ESLint flat config                        |
