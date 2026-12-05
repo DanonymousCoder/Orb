@@ -5,6 +5,7 @@ import {
   verifyStaffCredentials,
   buildSessionCookieHeader,
   buildClearCookieHeader,
+  revokePresentedSessions,
 } from '../auth/session.js';
 import { createFailureLimiter, createRateLimiter } from '../auth/rate-limit.js';
 
@@ -73,8 +74,9 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     return { user };
   });
 
-  // POST /auth/logout - clear session cookie
-  fastify.post('/auth/logout', async (_req, reply) => {
+  // POST /auth/logout - end the session here and clear the cookie
+  fastify.post('/auth/logout', async (req, reply) => {
+    await revokePresentedSessions(req);
     reply.header('Set-Cookie', buildClearCookieHeader());
     return { success: true, message: 'Logged out successfully' };
   });

@@ -25,7 +25,7 @@ import {
   Copy,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
-import type { Application, CheckResult, DocumentType } from '@orb/shared';
+import { staffAccess, type Application, type CheckResult, type DocumentType } from '@orb/shared';
 import { formatDate, formatDateTime } from '@/lib/format';
 import { getStaffSession, StaffUser } from '@/lib/auth';
 
@@ -249,8 +249,11 @@ function ApplicationDetailContent() {
     null;
 
   const status = appData?.status;
-  const isUnderReview = status === 'in_review' || status === 'precheck_passed';
-  const canReject = isUnderReview || status === 'needs_fix';
+  // The API enforces this; the page only avoids offering actions that would be refused
+  const readOnly = staffAccess(staff?.role) === 'read';
+  const awaitingDecision = status === 'in_review' || status === 'precheck_passed';
+  const isUnderReview = awaitingDecision && !readOnly;
+  const canReject = !readOnly && (awaitingDecision || status === 'needs_fix');
   const linkInUse = status === 'draft' || status === 'submitted' || status === 'needs_fix';
   const hasUnsavedEdits = Object.keys(fieldEdits).length > 0;
   const statusLabel = {
@@ -385,6 +388,12 @@ function ApplicationDetailContent() {
         </div>
       </div>
 
+      {readOnly && (
+        <p className="px-4 py-3 rounded-xl bg-slate-100 text-xs text-slate-600">
+          Your role can view this application but not change it.
+        </p>
+      )}
+
       {actionError && (
         <div role="alert" className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
           <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -400,6 +409,7 @@ function ApplicationDetailContent() {
           <button
             type="button"
             onClick={handleRenewLink}
+            hidden={readOnly}
             className="h-8 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
           >
             Renew link for 7 days

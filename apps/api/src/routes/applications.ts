@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import {
   DOCUMENT_TYPES,
   DOCUMENT_TYPE_LABELS,
+  staffAccess,
   type Application,
   type ApplicationStatus,
   type DocumentType,
@@ -272,6 +273,20 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     return session ?? undefined;
   }
 
+  /** A reviewer allowed to change things, or undefined after replying 401 or 403. */
+  function requireReviewer(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    message?: string,
+  ): StaffUser | undefined {
+    const staff = requireStaff(req, reply, message);
+    if (staff && staffAccess(staff.role) === 'read') {
+      reply.forbidden('Your role can view applications but not change them');
+      return undefined;
+    }
+    return staff;
+  }
+
   /** An application the reviewer may access, or undefined after replying 404. */
   function staffApplication(
     reply: FastifyReply,
@@ -446,8 +461,8 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.notFound();
     }
     const session = extractAndVerifySession(req);
-    // A reviewer limited to some businesses must not wipe everyone's data
-    if (!session || session.businessIds?.length) {
+    // Only an administrator with access to every business may wipe everyone's data
+    if (!session || staffAccess(session.role) !== 'admin' || session.businessIds?.length) {
       return reply.notFound();
     }
     const result = await resetData();
@@ -536,7 +551,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       vehiclePlateNumber?: string;
     };
   }>('/applications', async (req, reply) => {
-    const session = requireStaff(req, reply, 'Valid staff session required to create applications');
+    const session = requireReviewer(req, reply, 'Valid staff session required to create applications');
     if (!session) return reply;
 
     const { businessId, fullName, phoneNumber, email, vehiclePlateNumber } = req.body || {};
@@ -840,7 +855,11 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
       const app = staffApplication(reply, session, req.params.id);
       if (!app) return reply;
 
-      if (!app.auditLog.some((e) => e.type === 'REVIEW_OPENED')) {
+      // A read-only visit leaves no review event and does not start the reviewer timer
+      if (
+        staffAccess(session.role) !== 'read' &&
+        !app.auditLog.some((e) => e.type === 'REVIEW_OPENED')
+      ) {
         addAudit(app, 'REVIEW_OPENED', session.name, {
           reviewerId: session.id,
           reviewerEmail: session.email,
@@ -858,7 +877,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     }>,
     reply: FastifyReply,
   ) => {
-    const session = requireStaff(req, reply, 'Valid staff session required to record a decision');
+    const session = requireReviewer(req, reply, 'Valid staff session required to record a decision');
     if (!session) return reply;
     const app = staffApplication(reply, session, req.params.id);
     if (!app) return reply;
@@ -943,7 +962,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /applications/:id/renew-link - give the applicant's link another 7 days
   fastify.post<{ Params: { id: string } }>('/applications/:id/renew-link', async (req, reply) => {
-    const session = requireStaff(req, reply);
+    const session = requireReviewer(req, reply);
     if (!session) return reply;
     const app = staffApplication(reply, session, req.params.id);
     if (!app) return reply;
@@ -960,7 +979,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     Params: { id: string; docId: string };
     Body: { fields?: unknown };
   }>('/applications/:id/documents/:docId/fields', async (req, reply) => {
-    const session = requireStaff(req, reply);
+    const session = requireReviewer(req, reply);
     if (!session) return reply;
     const app = staffApplication(reply, session, req.params.id);
     if (!app) return reply;
@@ -1037,7 +1056,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     req: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply,
   ) => {
-    const session = requireStaff(req, reply);
+    const session = requireReviewer(req, reply);
     if (!session) return reply;
     const app = staffApplication(reply, session, req.params.id);
     if (!app) return reply;

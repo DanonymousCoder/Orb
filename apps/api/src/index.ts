@@ -9,6 +9,7 @@ import { buildApp } from './app.js';
 import { getObjectStorage } from './providers/storage.js';
 import { assertStaffAuthConfigured, getSessionSecret } from './auth/session.js';
 import { loadApplications } from './routes/applications.js';
+import { loadRevokedSessions } from './auth/revocation.js';
 
 const port = Number(process.env.PORT) || 3001;
 const host = '0.0.0.0'; // Target Cloud Run requirements
@@ -23,6 +24,7 @@ async function start() {
       // Otherwise every upload would just tell the applicant to retake the photo
       throw new Error('API_MODE=live requires GEMINI_API_KEY');
     }
+    await loadRevokedSessions();
     const restored = await loadApplications();
     await app.listen({ port, host });
     app.log.info(`🚀 Orb Fastify API service listening on http://${host}:${port}`);

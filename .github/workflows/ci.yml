@@ -11,6 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       # pnpm version comes from "packageManager" in package.json
@@ -23,8 +24,11 @@ jobs:
       # Workspace packages are consumed from their built output
       - run: pnpm run build
         env:
-          API_ORIGIN: http://localhost:3001
+          # The browser test serves the built apps, so the API origin matches its port
+          API_ORIGIN: http://localhost:3911
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm run test
+      # Uses the Chrome preinstalled on the runner
+      - run: pnpm run test:e2e
       - run: pnpm audit --prod --audit-level=high

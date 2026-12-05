@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { StaffUser, STAFF_SESSION_COOKIE } from '@orb/shared';
+import { isRevoked, revokeSession } from './revocation.js';
 
 const DEV_SESSION_SECRET = 'orb-dev-session-secret-change-in-prod-at-least-32-chars';
 const PUBLIC_SECRETS = new Set([DEV_SESSION_SECRET, 'change-me-to-a-secure-random-secret-string']);
@@ -68,19 +69,27 @@ export function signSession(
   ttlSeconds: number = SESSION_TTL_SECONDS,
 ): string {
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const data = Buffer.from(JSON.stringify({ ...user, exp }), 'utf8').toString('base64url');
+  const sid = crypto.randomBytes(12).toString('base64url');
+  const data = Buffer.from(JSON.stringify({ ...user, exp, sid }), 'utf8').toString('base64url');
   const signature = crypto.createHmac('sha256', secret).update(data).digest('base64url');
   return `${data}.${signature}`;
 }
 
 /**
  * Verifies a signed session string using HMAC-SHA256 and timing-safe comparison.
- * Returns the StaffUser, or null on a bad signature, malformed payload or expiry.
+ * Returns the StaffUser, or null on a bad signature, malformed payload, expiry or sign-out.
  */
 export function verifySession(
   tokenOrCookie: string,
   secret: string = getSessionSecret(),
 ): StaffUser | null {
+  return readSession(tokenOrCookie, secret)?.user ?? null;
+}
+
+function readSession(
+  tokenOrCookie: string,
+  secret: string,
+): { user: StaffUser; sid?: string; exp: number } | null {
   if (!tokenOrCookie || typeof tokenOrCookie !== 'string') return null;
 
   const parts = tokenOrCookie.trim().split('.');
@@ -95,13 +104,14 @@ export function verifySession(
 
   try {
     const json = Buffer.from(data, 'base64url').toString('utf8');
-    const payload = JSON.parse(json) as StaffUser & { exp?: unknown };
+    const payload = JSON.parse(json) as StaffUser & { exp?: unknown; sid?: unknown };
     if (!payload || typeof payload !== 'object' || !payload.name || !payload.email) {
       return null;
     }
-    const { exp, ...user } = payload;
+    const { exp, sid, ...user } = payload;
     if (typeof exp !== 'number' || exp * 1000 <= Date.now()) return null;
-    return user;
+    if (typeof sid === 'string' && isRevoked(sid)) return null;
+    return { user, sid: typeof sid === 'string' ? sid : undefined, exp };
   } catch {
     return null;
   }
@@ -131,33 +141,40 @@ function decodeCookie(value: string): string {
  * Extracts session token from Cookie header, Authorization: Bearer, or x-staff-session header,
  * and verifies it.
  */
-export function extractAndVerifySession(req: FastifyRequest, secret: string = getSessionSecret()): StaffUser | null {
-  // 1. Check Cookie header
-  const cookieHeader = req.headers.cookie;
-  if (cookieHeader) {
-    const match = cookieHeader.match(new RegExp(`(^|;\\s*)(${STAFF_SESSION_COOKIE})=([^;]*)`));
-    if (match && match[3]) {
-      const user = verifySession(decodeCookie(match[3]), secret);
-      if (user) return user;
-    }
-  }
-
-  // 2. Check Authorization header: Bearer <signed-token>
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
+export function extractAndVerifySession(
+  req: FastifyRequest,
+  secret: string = getSessionSecret(),
+): StaffUser | null {
+  for (const token of presentedTokens(req)) {
     const user = verifySession(token, secret);
     if (user) return user;
   }
-
-  // 3. Check custom header x-staff-session
-  const customHeader = req.headers['x-staff-session'];
-  if (typeof customHeader === 'string' && customHeader) {
-    const user = verifySession(customHeader, secret);
-    if (user) return user;
-  }
-
   return null;
+}
+
+/** Session strings on a request, in order of preference: cookie, bearer token, custom header. */
+function presentedTokens(req: FastifyRequest): string[] {
+  const tokens: string[] = [];
+  const cookie = req.headers.cookie?.match(
+    new RegExp(`(^|;\\s*)(${STAFF_SESSION_COOKIE})=([^;]*)`),
+  )?.[3];
+  if (cookie) tokens.push(decodeCookie(cookie));
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith('Bearer ')) tokens.push(authHeader.slice(7).trim());
+  const custom = req.headers['x-staff-session'];
+  if (typeof custom === 'string' && custom) tokens.push(custom);
+  return tokens;
+}
+
+/** Ends every valid session on the request, so a copy of the token stops working too. */
+export async function revokePresentedSessions(
+  req: FastifyRequest,
+  secret: string = getSessionSecret(),
+): Promise<void> {
+  for (const token of presentedTokens(req)) {
+    const session = readSession(token, secret);
+    if (session?.sid) await revokeSession(session.sid, session.exp);
+  }
 }
 
 /**
