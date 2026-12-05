@@ -25,7 +25,8 @@ import {
   Copy,
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
-import type { Application, CheckResult } from '@orb/shared';
+import type { Application, CheckResult, DocumentType } from '@orb/shared';
+import { formatDate, formatDateTime } from '@/lib/format';
 import { getStaffSession, StaffUser } from '@/lib/auth';
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -63,7 +64,7 @@ function ApplicationDetailContent() {
   const [zoomLevel, setZoomLevel] = useState(100);
   const [reviewNote, setReviewNote] = useState('');
   const [isFixModalOpen, setIsFixModalOpen] = useState(false);
-  const [decisionRecorded, setDecisionRecorded] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Draft fix message state
   const [draftMessage, setDraftMessage] = useState<string>('');
@@ -100,20 +101,26 @@ function ApplicationDetailContent() {
     }
   }, [isFixModalOpen, draftMessage, loadDraftFixMessage]);
 
+  useEffect(() => {
+    if (!isFixModalOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setIsFixModalOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isFixModalOpen]);
+
   // Editable fields state
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [editingField, setEditingField] = useState<string | null>(null);
+  const [isSavingFields, setIsSavingFields] = useState(false);
 
   // Re-upload checklist in Request a Fix modal
-  const [reuploadDocs, setReuploadDocs] = useState<{ [key: string]: boolean }>({});
+  const [reuploadDocs, setReuploadDocs] = useState<Partial<Record<DocumentType, boolean>>>({});
 
-  const selectedCount = Object.values(reuploadDocs).filter(Boolean).length;
+  const selectedTypes = (Object.keys(reuploadDocs) as DocumentType[]).filter((k) => reuploadDocs[k]);
+  const selectedCount = selectedTypes.length;
 
-  const toggleDocSelection = (doc: string) => {
-    setReuploadDocs((prev) => ({
-      ...prev,
-      [doc]: !prev[doc],
-    }));
+  const toggleDocSelection = (type: DocumentType) => {
+    setReuploadDocs((prev) => ({ ...prev, [type]: !prev[type] }));
   };
 
   // Fetch live application
@@ -134,15 +141,7 @@ function ApplicationDetailContent() {
         orbApiClient.recordReviewOpened(id).catch(() => {});
         if (app.documents && app.documents.length > 0) {
           setSelectedDocId((prev) => prev || app.documents[0].id);
-          const initialReupload: Record<string, boolean> = {};
-          for (const d of app.documents) {
-            initialReupload[DOC_TYPE_LABELS[d.type] || d.fileName || d.type] = false;
-          }
-          setReuploadDocs(initialReupload);
         }
-        if (app.status === 'cleared') setDecisionRecorded('Cleared');
-        else if (app.status === 'rejected') setDecisionRecorded('Rejected');
-        else if (app.status === 'needs_fix') setDecisionRecorded('Fix requested');
       } else {
         throw new Error(`Application "${id}" not found`);
       }
@@ -161,55 +160,76 @@ function ApplicationDetailContent() {
 
   const reviewerName = staff?.name || 'Staff Reviewer';
 
-  // Decision actions
-  const handleApprove = async () => {
+  // Decision actions. Success is shown only after the API confirms it.
+  const recordDecision = async (
+    decision: 'cleared' | 'needs_fix' | 'rejected',
+    note: string,
+    requested?: DocumentType[],
+  ) => {
     setIsSubmittingDecision(true);
+    setActionError(null);
     try {
-      await orbApiClient.submitDecision(id, 'cleared', reviewNote || 'Approved by staff reviewer', reviewerName);
-      setDecisionRecorded('Cleared');
+      await orbApiClient.submitDecision(id, decision, note, requested);
       router.push(`/review/${id}/audit`);
-    } catch {
-      setDecisionRecorded('Cleared');
-      router.push(`/review/${id}/audit`);
-    } finally {
+    } catch (err) {
+      setActionError(
+        `The decision was not saved: ${err instanceof Error ? err.message : 'request failed'}`,
+      );
       setIsSubmittingDecision(false);
     }
   };
 
-  const handleReject = async () => {
+  const handleApprove = () => recordDecision('cleared', reviewNote || 'Approved by staff reviewer');
+
+  const handleReject = () => {
     if (!reviewNote.trim()) {
-      alert('Please provide a reason in the review note before rejecting.');
+      setActionError('Add a reason in the review note before rejecting.');
       return;
     }
-    setIsSubmittingDecision(true);
+    return recordDecision('rejected', reviewNote);
+  };
+
+  const handleSendFixRequest = () => {
+    const note = draftMessage.trim() || reviewNote.trim();
+    if (!note && selectedTypes.length === 0) {
+      setActionError('Write a message or choose a document to re-upload.');
+      return;
+    }
+    return recordDecision('needs_fix', note, selectedTypes);
+  };
+
+  const handleRenewLink = async () => {
+    setActionError(null);
     try {
-      await orbApiClient.submitDecision(id, 'rejected', reviewNote, reviewerName);
-      setDecisionRecorded('Rejected');
-      router.push(`/review/${id}/audit`);
-    } catch {
-      setDecisionRecorded('Rejected');
-      router.push(`/review/${id}/audit`);
-    } finally {
-      setIsSubmittingDecision(false);
+      const res = await orbApiClient.renewLink(id);
+      setAppData(res.application);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'The link could not be renewed');
     }
   };
 
-  const handleSendFixRequest = async () => {
-    setIsSubmittingDecision(true);
+  const handleSaveFields = async (documentId: string) => {
+    const prefix = `${documentId}:`;
+    const fields = Object.entries(fieldEdits)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => ({ name: key.slice(prefix.length), value }));
+    setIsSavingFields(true);
+    setActionError(null);
     try {
-      const selectedDocNames = Object.keys(reuploadDocs).filter((k) => reuploadDocs[k]);
-      const baseNote = draftMessage.trim() || reviewNote.trim();
-      const fixNote = baseNote
-        ? `${baseNote}${selectedDocNames.length > 0 ? ` (Requested re-upload: ${selectedDocNames.join(', ')})` : ''}`
-        : `Requested re-upload of: ${selectedDocNames.join(', ')}`;
-      await orbApiClient.submitDecision(id, 'needs_fix', fixNote, reviewerName);
-    } catch {
-      // Demo fallback
+      const res = await orbApiClient.saveFields(id, documentId, fields);
+      setAppData(res.application);
+      setFieldEdits((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith(prefix))),
+      );
+      setEditingField(null);
+      // Checks changed, so any earlier draft message is out of date
+      setDraftMessage('');
+    } catch (err) {
+      setActionError(
+        `Field changes were not saved: ${err instanceof Error ? err.message : 'request failed'}`,
+      );
     } finally {
-      setIsSubmittingDecision(false);
-      setIsFixModalOpen(false);
-      setDecisionRecorded('Fix requested');
-      router.push(`/review/${id}/audit`);
+      setIsSavingFields(false);
     }
   };
 
@@ -227,6 +247,21 @@ function ApplicationDetailContent() {
     appData?.documents.find((d) => d.id === selectedDocId) ||
     appData?.documents[0] ||
     null;
+
+  const status = appData?.status;
+  const isUnderReview = status === 'in_review' || status === 'precheck_passed';
+  const canReject = isUnderReview || status === 'needs_fix';
+  const linkInUse = status === 'draft' || status === 'submitted' || status === 'needs_fix';
+  const hasUnsavedEdits = Object.keys(fieldEdits).length > 0;
+  const statusLabel = {
+    draft: 'Awaiting applicant',
+    submitted: 'Awaiting applicant',
+    in_review: 'In review',
+    precheck_passed: 'Pre-check passed: ready to approve',
+    needs_fix: 'Fix requested',
+    cleared: 'Cleared',
+    rejected: 'Rejected',
+  }[status ?? 'draft'];
 
   // Compute check results from real application only
   const checks: CheckResult[] = appData?.checkResults || [];
@@ -325,12 +360,12 @@ function ApplicationDetailContent() {
           </div>
 
           <div className="flex items-center gap-2">
-            {appData?.riskLevel === 'high' || totalFlags >= 2 ? (
+            {appData?.riskLevel === 'high' ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200">
                 <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
                 <span>High risk</span>
               </span>
-            ) : appData?.riskLevel === 'medium' || totalFlags === 1 ? (
+            ) : appData?.riskLevel === 'medium' ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                 <span>Medium risk</span>
@@ -344,22 +379,36 @@ function ApplicationDetailContent() {
 
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
               <Clock className="w-3.5 h-3.5" />
-              <span>
-                {decisionRecorded
-                  ? decisionRecorded
-                  : appData?.status === 'precheck_passed'
-                    ? 'Pre-check passed: ready to approve'
-                    : appData?.status === 'cleared'
-                      ? 'Cleared'
-                      : 'In review'}
-              </span>
+              <span>{statusLabel}</span>
             </span>
           </div>
         </div>
       </div>
 
+      {actionError && (
+        <div role="alert" className="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {linkInUse && appData && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-600">
+          <span>
+            Waiting for the applicant. Their link expires {formatDateTime(appData.tokenExpiresAt)} WAT.
+          </span>
+          <button
+            type="button"
+            onClick={handleRenewLink}
+            className="h-8 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
+          >
+            Renew link for 7 days
+          </button>
+        </div>
+      )}
+
       {/* Status / Warning Banner */}
-      {totalFlags > 0 ? (
+      {checks.length === 0 ? null : totalFlags > 0 ? (
         <div className="bg-[#FEF3C7]/40 border border-[#FDE68A] rounded-xl px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-amber-900 font-medium">
             <Flag className="w-4 h-4 text-amber-700 fill-amber-700 shrink-0" />
@@ -369,7 +418,7 @@ function ApplicationDetailContent() {
             </span>
           </div>
           <div className="text-amber-800/70 text-[11px]">
-            Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
+            Created {formatDate(appData?.createdAt)} · Reviewing: {reviewerName}
           </div>
         </div>
       ) : (
@@ -382,7 +431,7 @@ function ApplicationDetailContent() {
             </span>
           </div>
           <div className="text-emerald-800/70 text-[11px]">
-            Submitted {appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · Reviewing: {reviewerName}
+            Created {formatDate(appData?.createdAt)} · Reviewing: {reviewerName}
           </div>
         </div>
       )}
@@ -437,7 +486,16 @@ function ApplicationDetailContent() {
                   <p className="text-sm font-semibold text-slate-700">Image unavailable</p>
                   <p className="text-xs text-slate-400 max-w-xs">
                     Unable to load preview for {DOC_TYPE_LABELS[currentDoc.type] || currentDoc.fileName}.
+                    {currentDoc.mimeType === 'image/heic' &&
+                      ' Most browsers cannot display HEIC photos.'}
                   </p>
+                  <a
+                    href={`/api/applications/${id}/documents/${currentDoc.id}/file`}
+                    download={currentDoc.fileName}
+                    className="text-xs font-semibold text-[#075E57] underline"
+                  >
+                    Download original file
+                  </a>
                 </div>
               ) : (
                 <div className="w-full flex items-center justify-center overflow-auto max-h-[560px]">
@@ -541,6 +599,7 @@ function ApplicationDetailContent() {
                     <div className="relative">
                       <input
                         type="text"
+                        aria-label={field.name.replace(/_/g, ' ')}
                         value={currentValue}
                         onChange={(e) =>
                           setFieldEdits((prev) => ({ ...prev, [fieldKey]: e.target.value }))
@@ -555,6 +614,8 @@ function ApplicationDetailContent() {
                       <button
                         type="button"
                         onClick={() => setEditingField(isEditing ? null : fieldKey)}
+                        disabled={!isUnderReview}
+                        aria-label={`Edit ${field.name.replace(/_/g, ' ')}`}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                       >
                         <Pencil className="w-3 h-3" />
@@ -569,6 +630,18 @@ function ApplicationDetailContent() {
               </div>
             )}
           </div>
+
+          {currentDoc &&
+            Object.keys(fieldEdits).some((key) => key.startsWith(`${currentDoc.id}:`)) && (
+              <button
+                type="button"
+                onClick={() => handleSaveFields(currentDoc.id)}
+                disabled={isSavingFields}
+                className="h-10 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {isSavingFields ? 'Saving...' : 'Save changes and re-run checks'}
+              </button>
+            )}
 
           {/* Confidence Note */}
           <div className="pt-3 border-t border-slate-100 flex items-start gap-1.5 text-[11px] text-slate-400">
@@ -612,7 +685,6 @@ function ApplicationDetailContent() {
                   {chk.status === 'pass' && <Check className="w-3.5 h-3.5" />}
                   <span>
                     {chk.status.toUpperCase()}
-                    {chk.source === 'provider' ? ' · Provider check: simulated (no live Prembly access)' : ''}
                   </span>
                 </div>
                 <h3 className="text-xs font-semibold text-slate-900">{chk.label}</h3>
@@ -636,6 +708,7 @@ function ApplicationDetailContent() {
             </div>
             <input
               type="text"
+              aria-label="Review note"
               value={reviewNote}
               onChange={(e) => setReviewNote(e.target.value)}
               placeholder="Add a reason for your decision..."
@@ -646,16 +719,20 @@ function ApplicationDetailContent() {
           {/* Right Action Buttons */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-3">
             <span className="text-xs text-slate-500">
-              {totalFlags > 0
-                ? `${totalFlags} flags need your attention before a decision.`
-                : 'Pre-check passed: ready to approve.'}
+              {hasUnsavedEdits
+                ? 'Save your field changes before deciding.'
+                : !isUnderReview
+                  ? statusLabel
+                  : totalFlags > 0
+                    ? `${totalFlags} ${totalFlags === 1 ? 'flag needs' : 'flags need'} your attention before a decision.`
+                    : 'Pre-check passed: ready to approve.'}
             </span>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleApprove}
-                disabled={isSubmittingDecision}
+                disabled={isSubmittingDecision || !isUnderReview || hasUnsavedEdits}
                 className="h-10 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -664,8 +741,11 @@ function ApplicationDetailContent() {
 
               <button
                 type="button"
-                onClick={() => setIsFixModalOpen(true)}
-                disabled={isSubmittingDecision}
+                onClick={() => {
+                  setActionError(null);
+                  setIsFixModalOpen(true);
+                }}
+                disabled={isSubmittingDecision || !isUnderReview || hasUnsavedEdits}
                 className="h-10 px-4 rounded-xl bg-[#075E57] hover:bg-[#054843] text-white text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
               >
                 <Send className="w-3.5 h-3.5" />
@@ -675,7 +755,7 @@ function ApplicationDetailContent() {
               <button
                 type="button"
                 onClick={handleReject}
-                disabled={isSubmittingDecision}
+                disabled={isSubmittingDecision || !canReject || hasUnsavedEdits}
                 className="h-10 px-4 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
               >
                 <X className="w-3.5 h-3.5" />
@@ -699,9 +779,13 @@ function ApplicationDetailContent() {
       </div>
 
       {/* Screen 4: Request a Fix Confirmation Modal */}
-      {isFixModalOpen && (
+      {isFixModalOpen && isUnderReview && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Request a fix"
+            className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
             <div className="p-6 border-b border-slate-100 flex items-start justify-between">
               <div className="flex items-start gap-3.5">
@@ -719,6 +803,7 @@ function ApplicationDetailContent() {
               <button
                 type="button"
                 onClick={() => setIsFixModalOpen(false)}
+                aria-label="Close"
                 className="text-slate-400 hover:text-slate-600 w-8 h-8 rounded-lg flex items-center justify-center transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -732,19 +817,19 @@ function ApplicationDetailContent() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-900">Documents to re-upload</span>
                   <span className="text-slate-500">
-                    {selectedCount} of {appData?.documents?.length || 0} selected
+                    {selectedCount} of {new Set(appData?.documents.map((d) => d.type)).size} selected
                   </span>
                 </div>
 
                 <div className="space-y-2">
                   {appData?.documents && appData.documents.length > 0 ? (
-                    appData.documents.map((doc) => {
+                    [...new Map(appData.documents.map((d) => [d.type, d])).values()].map((doc) => {
                       const docLabel = DOC_TYPE_LABELS[doc.type] || doc.fileName || doc.type;
-                      const isChecked = !!reuploadDocs[docLabel];
+                      const isChecked = !!reuploadDocs[doc.type];
                       return (
                         <div
                           key={doc.id}
-                          onClick={() => toggleDocSelection(docLabel)}
+                          onClick={() => toggleDocSelection(doc.type)}
                           className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex items-start gap-3 ${
                             isChecked
                               ? 'bg-[#EDF6F4]/40 border-[#075E57] shadow-sm'
@@ -853,6 +938,12 @@ function ApplicationDetailContent() {
                 </div>
               </div>
             </div>
+
+            {actionError && (
+              <p role="alert" className="px-6 py-2 text-xs font-medium text-rose-700 bg-rose-50">
+                {actionError}
+              </p>
+            )}
 
             {/* Modal Footer */}
             <div className="p-4 px-6 bg-white border-t border-slate-100 flex items-center justify-between text-xs">

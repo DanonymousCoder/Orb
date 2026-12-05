@@ -50,6 +50,7 @@ function generateStaffToken(secret = SESSION_SECRET) {
     name: 'Automated Test Runner',
     email: 'test.runner@wheelers.ng',
     role: 'Test Automation',
+    exp: Math.floor(Date.now() / 1000) + 3600,
   };
   const payload = Buffer.from(JSON.stringify(user), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
@@ -160,190 +161,19 @@ function loadManifest(manifestPath) {
  */
 async function runTestCase(client, staffToken, testCase, index) {
   const startTime = performance.now();
-  const { file, documentType, applicantName, expectedOutcome, expectedFlags = [] } = testCase;
+  const {
+    file,
+    documentType,
+    applicantName,
+    vehiclePlateNumber,
+    businessId = 'wheelers',
+    supportingDocuments = {},
+    expectedOutcome,
+    expectedFlags = [],
+  } = testCase;
+  const staff = { authorization: `Bearer ${staffToken}` };
 
-  // 1. Create application through API as signed-in staff user
-  const createRes = await client.request({
-    method: 'POST',
-    path: '/applications',
-    headers: { authorization: `Bearer ${staffToken}` },
-    body: {
-      businessId: 'wheelers',
-      fullName: applicantName,
-      phoneNumber: '+2348000000000',
-      vehiclePlateNumber: 'KJA-428AA',
-    },
-  });
-
-  if (createRes.statusCode !== 201) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: `error_${createRes.statusCode}`,
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Failed to create application: ${createRes.statusCode}`,
-    };
-  }
-
-  const createdApp = createRes.json();
-  const token = createdApp.token;
-  const appId = createdApp.id;
-
-  // 2. Read test document file from disk (placeholders must be replaced with real photos)
-  const resolvedFilePath = path.resolve(process.cwd(), file);
-  if (!fs.existsSync(resolvedFilePath)) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: 'placeholder_pending',
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Replace ${path.basename(file)} with a real document photo before running.`,
-    };
-  }
-  const fileBuffer = fs.readFileSync(resolvedFilePath);
-
-  // Perceptual hash handling:
-  // If test expects duplicate/reused flag, use fixture app-001's known duplicate hash '3c4d5e6f708192a3'
-  let perceptualHash = '1010101010101010';
-  if (expectedFlags.some((f) => f.includes('reused') || f.includes('exact'))) {
-    perceptualHash = '3c4d5e6f708192a3';
-  } else if (expectedOutcome === 'cleared' || expectedOutcome === 'precheck_passed') {
-    perceptualHash = '0000000000000000';
-  }
-
-  // 3. Upload test document as applicant
-  const uploadRes = await client.request({
-    method: 'POST',
-    path: `/applications/${token}/documents`,
-    body: {
-      type: documentType,
-      fileName: path.basename(file),
-      mimeType: 'image/jpeg',
-      contentBase64: fileBuffer.toString('base64'),
-      perceptualHash,
-    },
-  });
-
-  if (uploadRes.statusCode !== 200) {
-    const timeTakenMs = Math.round(performance.now() - startTime);
-    return {
-      index: index + 1,
-      file,
-      documentType,
-      applicantName,
-      expectedOutcome,
-      actualOutcome: `upload_error_${uploadRes.statusCode}`,
-      expectedFlags,
-      actualFlags: [],
-      match: false,
-      timeTakenMs,
-      error: `Document upload failed: ${uploadRes.statusCode}`,
-    };
-  }
-
-  // 4. Attach any remaining required documents for Wheelers (drivers_licence, hackney_permit, vio_certificate)
-  // so submission can proceed to automated verification rules evaluation.
-  const requiredTypes = ['drivers_licence', 'hackney_permit', 'vio_certificate'];
-  for (const reqType of requiredTypes) {
-    if (reqType !== documentType) {
-      const supportingFile = path.resolve(process.cwd(), `sample-docs/${reqType}.jpg`);
-      let supportingBuffer = fileBuffer;
-      if (fs.existsSync(supportingFile)) {
-        supportingBuffer = fs.readFileSync(supportingFile);
-      }
-      await client.request({
-        method: 'POST',
-        path: `/applications/${token}/documents`,
-        body: {
-          type: reqType,
-          fileName: `supporting_${reqType}.jpg`,
-          mimeType: 'image/jpeg',
-          contentBase64: supportingBuffer.toString('base64'),
-          perceptualHash: `777777777777777${reqType.length}`,
-        },
-      });
-    }
-  }
-
-  // 5. Submit application for verification
-  const submitRes = await client.request({
-    method: 'POST',
-    path: `/applications/${token}/submit`,
-  });
-
-  const submitJson = submitRes.json();
-  const appAfterSubmit = submitJson.application || {};
-  const checkResults = appAfterSubmit.checkResults || [];
-
-  // Collect flags raised (checkResults that failed or warned)
-  const flagsRaised = checkResults
-    .filter((c) => c.status !== 'pass')
-    .map((c) => c.id);
-
-  let rawStatus = appAfterSubmit.status || 'unknown';
-
-  // Handle needs_fix decision if expected and application was flagged for review
-  if (expectedOutcome === 'needs_fix' && rawStatus === 'in_review') {
-    const decisionRes = await client.request({
-      method: 'POST',
-      path: `/applications/${appId}/decision`,
-      headers: { authorization: `Bearer ${staffToken}` },
-      body: {
-        decision: 'needs_fix',
-        note: 'Reviewer requested correction based on flagged check.',
-      },
-    });
-    if (decisionRes.statusCode === 200) {
-      rawStatus = 'needs_fix';
-    }
-  }
-
-  // Map API status to expectedOutcome vocabulary
-  // In API: 'in_review' represents 'flagged', 'precheck_passed' maps to 'cleared' or 'precheck_passed'
-  let actualOutcome = rawStatus;
-  if (rawStatus === 'in_review') {
-    actualOutcome = 'flagged';
-  } else if (rawStatus === 'precheck_passed' && expectedOutcome === 'cleared') {
-    actualOutcome = 'cleared';
-  }
-
-  // Match evaluation: checks outcome and rule prefix matches
-  const outcomeMatch = actualOutcome === expectedOutcome;
-  const flagsMatch =
-    expectedFlags.length === 0
-      ? flagsRaised.length === 0 || expectedOutcome === 'cleared' || expectedOutcome === 'precheck_passed'
-      : expectedFlags.every((ef) =>
-          flagsRaised.some((rf) => {
-            const rfBase = rf.split(':')[0];
-            const efBase = ef.split(':')[0];
-            return (
-              rf === ef ||
-              rf.startsWith(ef) ||
-              ef.startsWith(rfBase) ||
-              rfBase === efBase ||
-              rf.includes(ef)
-            );
-          }),
-        );
-
-  const match = outcomeMatch && flagsMatch;
-  const timeTakenMs = Math.round(performance.now() - startTime);
-
-  return {
+  const result = (actualOutcome, extra = {}) => ({
     index: index + 1,
     file,
     documentType,
@@ -351,10 +181,93 @@ async function runTestCase(client, staffToken, testCase, index) {
     expectedOutcome,
     actualOutcome,
     expectedFlags,
-    actualFlags: flagsRaised,
-    match,
-    timeTakenMs,
-  };
+    actualFlags: [],
+    match: false,
+    timeTakenMs: Math.round(performance.now() - startTime),
+    ...extra,
+  });
+
+  // The case supplies its main document plus one file for every other required type
+  const files = { ...supportingDocuments, [documentType]: file };
+  const required = (await loadBusinessConfig(businessId)).requiredDocuments
+    .filter((d) => d.required)
+    .map((d) => d.type);
+  const unlisted = required.filter((type) => !files[type]);
+  if (unlisted.length > 0) {
+    return result('manifest_error', { error: `supportingDocuments is missing: ${unlisted.join(', ')}` });
+  }
+  const missing = Object.values(files).filter((f) => !fs.existsSync(path.resolve(process.cwd(), f)));
+  if (missing.length > 0) {
+    return result('placeholder_pending', { error: `Add these files first: ${missing.join(', ')}` });
+  }
+
+  // 1. Create application through API as signed-in staff user
+  const createRes = await client.request({
+    method: 'POST',
+    path: '/applications',
+    headers: staff,
+    body: { businessId, fullName: applicantName, phoneNumber: '+2348000000000', vehiclePlateNumber },
+  });
+  if (createRes.statusCode !== 201) {
+    return result(`error_${createRes.statusCode}`);
+  }
+  const { token, id } = createRes.json();
+
+  // 2. Upload the documents as the applicant
+  for (const [type, documentFile] of Object.entries(files)) {
+    const uploadRes = await client.request({
+      method: 'POST',
+      path: `/applications/${token}/documents`,
+      body: {
+        type,
+        fileName: path.basename(documentFile),
+        contentBase64: fs.readFileSync(path.resolve(process.cwd(), documentFile)).toString('base64'),
+      },
+    });
+    // 422 means the document could not be read: it is still attached and will be flagged
+    if (uploadRes.statusCode !== 200 && uploadRes.statusCode !== 422) {
+      return result(`upload_error_${uploadRes.statusCode}`);
+    }
+  }
+
+  // 3. Submit, then read the check results as staff (applicants are not shown them)
+  const submitRes = await client.request({
+    method: 'POST',
+    path: `/applications/${token}/submit`,
+    body: {},
+  });
+  if (submitRes.statusCode !== 200) {
+    return result(`submit_error_${submitRes.statusCode}`);
+  }
+  const detail = (
+    await client.request({ method: 'GET', path: `/applications/${id}`, headers: staff })
+  ).json();
+  const flags = (detail.checkResults || []).filter((c) => c.status !== 'pass').map((c) => c.id);
+
+  const actualOutcome =
+    detail.status === 'in_review'
+      ? 'flagged'
+      : detail.status === 'precheck_passed' && expectedOutcome === 'cleared'
+        ? 'cleared'
+        : detail.status;
+  // An expected flag matches a check id exactly, ignoring the per-document suffix
+  const flagsMatch = expectedFlags.every((expected) =>
+    flags.some((raised) => raised === expected || raised.split(':')[0] === expected),
+  );
+
+  return result(actualOutcome, {
+    actualFlags: flags,
+    match: actualOutcome === expectedOutcome && flagsMatch,
+  });
+}
+
+/** Business rules come from the built config package, so the runner never drifts from them. */
+async function loadBusinessConfig(businessId) {
+  const loader = path.resolve(import.meta.dirname, '../packages/config/dist/index.js');
+  if (!fs.existsSync(loader)) {
+    throw new Error('Run "pnpm run build" first: the config package has not been built.');
+  }
+  return (await import(loader)).loadBusinessConfig(businessId);
 }
 
 /**

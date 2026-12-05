@@ -67,7 +67,9 @@ cp .env.example .env
 
 Key environment variables:
 - `API_ORIGIN`: **Required in production.** Next.js rewrites proxy browser requests from `/api/*` on the web origin to this destination API origin (e.g., `https://api.orb.ng` in production, or `http://localhost:3001` in local development). If `API_ORIGIN` is missing when building for production (`NODE_ENV=production`), the Next.js build will fail with a clear explanatory error.
-- `SESSION_SECRET`: Secret key for HMAC-SHA256 session signature verification.
+- `SESSION_SECRET`: Signs staff sessions (API only). In production the API refuses to start without a private value of at least 32 characters. Sessions last 12 hours.
+- `TRUST_PROXY_HOPS`: Number of reverse proxies in front of the API, used to find the client address for rate limits.
+- `STORAGE_MODE` / `DATA_DIR`: `file` keeps documents and applications on local disk; a configured bucket does the same in Cloud Storage. Run a single API instance (set Cloud Run max instances to 1), because applications are saved as one snapshot, not in a database.
 - `RATE_LIMIT_*`: Optional overrides for rate limiting (`RATE_LIMIT_LOGIN_MAX`, `RATE_LIMIT_VALIDATE_MAX`, etc.).
 - `API_MODE`: `stub` for deterministic in-memory fixtures; `live` for Google Cloud Storage and Gemini Vision extraction.
 
@@ -88,10 +90,35 @@ pnpm run dev
 For live demos, pitch presentations, or production-like stability without file watchers restarting servers:
 
 ```bash
-pnpm demo
+API_ORIGIN=http://localhost:3001 pnpm demo
 ```
 
+The web production build needs `API_ORIGIN`; the same applies to `pnpm run build`.
+
 This compiles every package and application, starts the API service directly with Node (`node dist/index.js`), and runs the web app with `next start`. File saves will never restart the server or discard in-memory session and review state.
+
+---
+
+## Verification Test Set
+
+`sample-docs/manifest.json` (never committed) lists the cases for `pnpm run test:set`:
+
+```json
+[
+  {
+    "businessId": "wheelers",
+    "documentType": "hackney_permit",
+    "file": "sample-docs/hackney.jpg",
+    "supportingDocuments": { "vio_certificate": "sample-docs/vio.jpg" },
+    "applicantName": "Name on the documents",
+    "vehiclePlateNumber": "ABC123XY",
+    "expectedOutcome": "cleared",
+    "expectedFlags": []
+  }
+]
+```
+
+Reusing a file across cases is itself reported as image reuse.
 
 ---
 

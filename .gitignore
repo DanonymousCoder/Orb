@@ -38,6 +38,9 @@ Thumbs.db
 *.webp
 !apps/web/public/*
 
+# Local application data (STORAGE_MODE=file)
+.data/
+
 # Logs
 logs/
 *.log

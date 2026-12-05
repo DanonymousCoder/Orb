@@ -1,5 +1,12 @@
 import type { FastifyServerOptions } from 'fastify';
 
+/** Applicant link tokens are credentials, and they travel in the URL path. */
+export function redactUrl(url: string): string {
+  return url
+    .replace(/(\/apply\/validate\/)[^/?#]+/, '$1[REDACTED]')
+    .replace(/tok_[A-Za-z0-9_-]+/g, 'tok_[REDACTED]');
+}
+
 /**
  * Fastify logger configuration with strict redaction paths.
  * Ensures document payloads, base64 data, ID numbers (NIN, licences, plates),
@@ -34,7 +41,7 @@ export const loggerConfig: FastifyServerOptions['logger'] = {
     req(req) {
       return {
         method: req.method,
-        url: req.url,
+        url: redactUrl(req.url),
         hostname: req.hostname,
         remoteAddress: req.ip,
       };

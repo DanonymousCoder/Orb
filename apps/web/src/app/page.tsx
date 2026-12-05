@@ -1,7 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/Button';
-import { StatusChip } from '@/components/StatusChip';
 import { OrbLogo } from '@/components/OrbLogo';
 import { Shield, ArrowRight, FileText, Users, LogIn } from 'lucide-react';
 
@@ -12,7 +11,7 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
             <OrbLogo size={26} />
-            <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+            <span className="hidden sm:inline text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
               Verification
             </span>
           </Link>
@@ -118,20 +117,6 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Status preview banner */}
-        <div className="p-5 rounded-xl bg-slate-100 border border-slate-200/80 space-y-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Scaffolded Status Design Tokens
-          </h3>
-          <div className="flex flex-wrap gap-2.5 items-center">
-            <StatusChip status="cleared" />
-            <StatusChip status="needs_fix" />
-            <StatusChip status="rejected" />
-            <StatusChip status="in_review" />
-            <StatusChip status="submitted" />
-            <StatusChip status="draft" />
-          </div>
-        </div>
       </div>
     </div>
   );

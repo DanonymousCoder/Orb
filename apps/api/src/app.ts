@@ -6,10 +6,23 @@ import { healthRoutes } from './routes/health.js';
 import { applicationRoutes } from './routes/applications.js';
 import { authRoutes } from './routes/auth.js';
 
+/**
+ * Trusts the configured number of reverse proxies in front of the API (TRUST_PROXY_HOPS,
+ * default 1). Each appends to X-Forwarded-For, so the client address is read that many
+ * entries from the right. Anything further left was supplied by the caller.
+ * Fastify ignores a plain numeric hop count, hence the function.
+ */
+function trustedProxies(): (address: string, hop: number) => boolean {
+  const configured = process.env.TRUST_PROXY_HOPS?.trim();
+  const parsed = Number(configured);
+  const hops = configured && Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
+  return (_address, hop) => hop < hops;
+}
+
 export function buildApp() {
   const app = fastify({
     logger: loggerConfig,
-    trustProxy: true,
+    trustProxy: trustedProxies(),
     bodyLimit: 12 * 1024 * 1024, // 12 MB
   });
 

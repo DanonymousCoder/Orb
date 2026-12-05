@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { orbApiClient } from '@/lib/api-client';
 import type { Application, AuditEvent } from '@orb/shared';
-import { getStaffSession, StaffUser } from '@/lib/auth';
+import { formatDate, formatDateTime, formatTime } from '@/lib/format';
+import { DOCUMENT_TYPE_LABELS } from '@orb/shared';
 
 interface TimelineEvent {
   time: string;
@@ -35,13 +36,7 @@ interface TimelineEvent {
 
 
 function formatEventTime(isoString: string): { time: string; tz: string } {
-  try {
-    const d = new Date(isoString);
-    const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return { time, tz: 'WAT' };
-  } catch {
-    return { time: '10:00', tz: 'WAT' };
-  }
+  return { time: formatTime(isoString), tz: 'WAT' };
 }
 
 function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineEvent {
@@ -53,9 +48,9 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
       return {
         time,
         tz,
-        title: 'Application link opened',
-        description: `Opened the ${app.businessId || 'partner'} document submission link.`,
-        actor: `${app.applicant.fullName} · Applicant`,
+        title: 'Application created',
+        description: `Invitation created for the ${app.businessId || 'partner'} document submission link.`,
+        actor: `${event.actor} · Staff`,
         icon: LinkIcon,
         iconBg: 'bg-slate-100 text-slate-600',
       };
@@ -67,7 +62,7 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         title: 'Documents uploaded',
         description: detail.type
           ? `Document uploaded: ${String(detail.type).replace(/_/g, ' ')}. Fields extracted.`
-          : 'Documents uploaded and encrypted.',
+          : 'Documents uploaded.',
         actor: `${app.applicant.fullName} · Applicant`,
         icon: UploadCloud,
         iconBg: 'bg-slate-100 text-slate-600',
@@ -76,9 +71,9 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
       return {
         time,
         tz,
-        title: 'Checks run',
-        description: 'Fields extracted and document rules evaluated. Verification engine executed.',
-        actor: 'Orb · Automated checks',
+        title: 'Application submitted',
+        description: 'The applicant submitted their documents for verification.',
+        actor: `${app.applicant.fullName} · Applicant`,
         icon: SlidersHorizontal,
         iconBg: 'bg-slate-100 text-slate-600',
       };
@@ -87,7 +82,7 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         time,
         tz,
         title: 'Application flagged',
-        description: `${detail.failed || 1} failed check(s), ${detail.warnings || 0} warning(s) flagged for staff review.`,
+        description: `${Number(detail.failed) || 0} failed check(s), ${Number(detail.warnings) || 0} warning(s) flagged for staff review.`,
         actor: 'Orb · Rules engine',
         icon: Flag,
         iconBg: 'bg-amber-50 text-amber-700 border border-amber-200',
@@ -133,6 +128,46 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         icon: UserCheck,
         iconBg: 'bg-blue-50 text-blue-700 border border-blue-200',
       };
+    case 'APPLICANT_DETAILS_CONFIRMED':
+      return {
+        time,
+        tz,
+        title: 'Details confirmed',
+        description: 'The applicant confirmed their details and consented to verification.',
+        actor: `${app.applicant.fullName} · Applicant`,
+        icon: UserCheck,
+        iconBg: 'bg-slate-100 text-slate-600',
+      };
+    case 'FIELDS_EDITED':
+      return {
+        time,
+        tz,
+        title: 'Extracted fields corrected',
+        description: `Corrected: ${Array.isArray(detail.fields) ? detail.fields.join(', ').replace(/_/g, ' ') : 'fields'}. Checks were re-run.`,
+        actor: `${event.actor} · Reviewer`,
+        icon: SlidersHorizontal,
+        iconBg: 'bg-blue-50 text-blue-700 border border-blue-200',
+      };
+    case 'LINK_RENEWED':
+      return {
+        time,
+        tz,
+        title: 'Applicant link renewed',
+        description: `The link is valid until ${formatDateTime(String(detail.expiresAt))} WAT.`,
+        actor: `${event.actor} · Reviewer`,
+        icon: LinkIcon,
+        iconBg: 'bg-slate-100 text-slate-600',
+      };
+    case 'DRAFT_FIX_MESSAGE':
+      return {
+        time,
+        tz,
+        title: 'Fix message drafted',
+        description: detail.source === 'ai' ? 'Drafted with AI.' : 'Drafted from the template.',
+        actor: `${event.actor} · Reviewer`,
+        icon: Send,
+        iconBg: 'bg-slate-100 text-slate-600',
+      };
     default:
       return {
         time,
@@ -148,18 +183,16 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
 
 export default function ApplicationAuditLogPage() {
   const params = useParams();
-  const id = (params?.id as string) || 'ORB-2026-0148';
-  const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
+  const id = (params?.id as string) || '';
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [appData, setAppData] = useState<Application | null>(null);
   const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
 
   useEffect(() => {
-    setStaffUser(getStaffSession());
-  }, []);
-
-  useEffect(() => {
     let isMounted = true;
     async function fetchAudit() {
+      setLoadError(null);
       try {
         const app = await orbApiClient.getApplication(id);
         if (isMounted && app) {
@@ -171,9 +204,9 @@ export default function ApplicationAuditLogPage() {
             setTimelineEvents([]);
           }
         }
-      } catch {
+      } catch (err) {
         if (isMounted) {
-          setTimelineEvents([]);
+          setLoadError(err instanceof Error ? err.message : 'The audit log could not be loaded');
         }
       }
     }
@@ -181,7 +214,7 @@ export default function ApplicationAuditLogPage() {
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, attempt]);
 
   const applicantName = appData?.applicant?.fullName || '—';
   const parts = applicantName === '—' ? [] : applicantName.split(/\s+/);
@@ -199,12 +232,45 @@ export default function ApplicationAuditLogPage() {
         ? 'Rejected'
         : appData?.status === 'needs_fix'
           ? 'Fix requested'
-          : 'In review';
+          : appData?.status === 'draft' || appData?.status === 'submitted'
+            ? 'Awaiting applicant'
+            : 'In review';
 
   const latestDecisionEvent = appData?.auditLog
     ? [...appData.auditLog].reverse().find((e) => e.type === 'STAFF_DECISION_RECORDED')
     : null;
-  const latestReviewer = latestDecisionEvent?.actor || appData?.reviewedBy || staffUser?.name || 'Staff Reviewer';
+  // Only a recorded decision names a reviewer
+  const latestReviewer = latestDecisionEvent?.actor || appData?.reviewedBy;
+
+  // Never draw placeholder statuses for a record that has not been read
+  if (!appData) {
+    return (
+      <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-5">
+        <Link
+          href="/review"
+          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-[#075E57]"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Applications</span>
+        </Link>
+        {loadError ? (
+          <div role="alert" className="p-6 rounded-2xl bg-rose-50 border border-rose-200 space-y-2">
+            <h1 className="text-sm font-semibold text-rose-900">Failed to load the audit log</h1>
+            <p className="text-xs text-rose-700">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setAttempt((n) => n + 1)}
+              className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">Loading audit log...</p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 lg:px-8 py-6 space-y-6">
@@ -308,7 +374,7 @@ export default function ApplicationAuditLogPage() {
           <div className="p-5 border-b border-slate-100 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 font-semibold text-slate-800">
               <Calendar className="w-3.5 h-3.5 text-slate-500" />
-              <span>{appData?.createdAt ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</span>
+              <span>{formatDate(appData?.createdAt, 'long')}</span>
             </div>
             <span className="text-slate-400">{timelineEvents.length} events · Oldest first</span>
           </div>
@@ -401,17 +467,13 @@ export default function ApplicationAuditLogPage() {
             </div>
 
             <p className="text-xs text-slate-600">
-              {appData?.decisionNote || (statusDisplay === 'Cleared' ? 'Approved by staff reviewer.' : statusDisplay === 'Rejected' ? 'Application rejected.' : 'Review in progress or corrections requested.')}
+              {appData?.decisionNote || (statusDisplay === 'Cleared' ? 'Approved by staff reviewer.' : statusDisplay === 'Rejected' ? 'Application rejected.' : 'No decision has been recorded yet.')}
             </p>
 
             <div className="space-y-0.5 pt-1">
-              <p className="text-xs font-semibold text-slate-900">{latestReviewer}</p>
+              <p className="text-xs font-semibold text-slate-900">{latestReviewer ?? 'No reviewer yet'}</p>
               <p className="text-[11px] text-slate-400">
-                {appData?.reviewedAt
-                  ? new Date(appData.reviewedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WAT'
-                  : appData?.createdAt
-                    ? new Date(appData.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' WAT'
-                    : '—'}
+                {appData?.reviewedAt ? `${formatDateTime(appData.reviewedAt)} WAT` : '—'}
               </p>
             </div>
 
@@ -433,13 +495,22 @@ export default function ApplicationAuditLogPage() {
             <div className="divide-y divide-slate-100 text-xs">
               {appData?.documents && appData.documents.length > 0 ? (
                 appData.documents.map((doc) => {
-                  const docLabel = String(doc.type).replace(/_/g, ' ');
+                  const results = appData.checkResults.filter((c) => c.id.endsWith(`:${doc.id}`));
+                  const outcome = results.some((c) => c.status === 'fail')
+                    ? { text: 'Failed checks', style: 'text-rose-700', Icon: ShieldAlert }
+                    : results.some((c) => c.status === 'warning')
+                      ? { text: 'Needs a look', style: 'text-amber-700', Icon: AlertTriangle }
+                      : results.length > 0
+                        ? { text: 'Checks passed', style: 'text-emerald-700', Icon: CheckCircle2 }
+                        : { text: 'Not checked', style: 'text-slate-500', Icon: UploadCloud };
                   return (
                     <div key={doc.id} className="py-2.5 flex items-center justify-between capitalize">
-                      <span className="font-medium text-slate-700">{docLabel}</span>
-                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Submitted</span>
+                      <span className="font-medium text-slate-700">
+                        {DOCUMENT_TYPE_LABELS[doc.type]}
+                      </span>
+                      <span className={`${outcome.style} font-semibold flex items-center gap-1`}>
+                        <outcome.Icon className="w-3 h-3" />
+                        <span>{outcome.text}</span>
                       </span>
                     </div>
                   );
