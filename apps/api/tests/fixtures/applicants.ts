@@ -1,4 +1,10 @@
-import type { Application } from '@orb/shared';
+import { PRIVACY_NOTICE_VERSION, type Application } from '@orb/shared';
+
+/** Applicants who reached the upload step had accepted the notice. */
+const ACCEPTED = {
+  consentedAt: '2026-10-19T10:01:00.000Z',
+  consentNoticeVersion: PRIVACY_NOTICE_VERSION,
+};
 
 export const SAMPLE_APPLICATIONS: Application[] = [
   {
@@ -121,6 +127,7 @@ export const SAMPLE_APPLICATIONS: Application[] = [
       phoneNumber: '+2348029876543',
       email: 'musa.bello@example.com',
       vehiclePlateNumber: 'KAN-912BB',
+      ...ACCEPTED,
     },
     status: 'needs_fix',
     riskLevel: 'medium',
@@ -445,6 +452,7 @@ export const SAMPLE_APPLICATIONS: Application[] = [
       phoneNumber: '+2348039994411',
       email: 'emeka.nwosu@example.com',
       vehiclePlateNumber: 'EN-884-EN',
+      ...ACCEPTED,
     },
     status: 'draft',
     riskLevel: 'low',

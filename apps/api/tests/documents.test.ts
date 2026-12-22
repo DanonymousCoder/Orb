@@ -4,6 +4,7 @@ import { decodeDocumentPayload, DocumentContentError } from '../src/documents/co
 import { getObjectStorage } from '../src/providers/storage.js';
 import { signSession } from '../src/auth/session.js';
 import { syntheticJpeg } from './helpers/images.js';
+import { acceptNotice } from './helpers/consent.js';
 
 describe('decodeDocumentPayload', () => {
   it('decodes a data URL', () => {
@@ -46,7 +47,9 @@ describe('POST /applications/:id/documents', () => {
       },
     });
     expect(response.statusCode).toBe(201);
-    return response.json() as { id: string; token: string };
+    const created = response.json() as { id: string; token: string };
+    await acceptNotice(app, created.token);
+    return created;
   }
 
   it('rejects document upload when called with application ID instead of token', async () => {

@@ -22,6 +22,8 @@ export interface ApplicantInvite {
     vehicleYear?: string;
     city?: string;
   };
+  /** The privacy notice in force and whether this applicant has accepted it. */
+  consent: { noticeVersion: string; accepted: boolean };
 }
 
 function resolveUrl(path: string): string {
@@ -152,7 +154,20 @@ export const orbApiClient = {
   },
 
   /**
-   * Applicant confirms contact and vehicle details and consents to verification.
+   * Applicant accepts the privacy notice they were shown. Required before any upload.
+   */
+  async acceptPrivacyNotice(
+    token: string,
+    noticeVersion: string,
+  ): Promise<{ message: string; consent: { noticeVersion: string; acceptedAt: string } }> {
+    return request(`/applications/${encodeURIComponent(token)}/consent`, {
+      method: 'POST',
+      body: JSON.stringify({ noticeVersion }),
+    });
+  },
+
+  /**
+   * Applicant confirms contact and vehicle details.
    */
   async saveApplicantDetails(
     token: string,
@@ -162,7 +177,6 @@ export const orbApiClient = {
       vehicleMake?: string;
       vehicleYear?: string;
       city?: string;
-      consent: boolean;
     },
   ): Promise<{ message: string; application: ApplicantApplication }> {
     return request(`/applications/${encodeURIComponent(token)}/details`, {

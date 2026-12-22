@@ -6,6 +6,7 @@ import { resetRateLimits } from '../src/auth/rate-limit.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 import { syntheticImage } from './helpers/images.js';
+import { acceptNotice } from './helpers/consent.js';
 
 beforeAll(() => {
   seedTestApplications(SAMPLE_APPLICATIONS);
@@ -42,7 +43,9 @@ async function createApplication() {
     },
   });
   expect(response.statusCode).toBe(201);
-  return response.json() as { id: string; token: string };
+  const created = response.json() as { id: string; token: string };
+  await acceptNotice(app, created.token);
+  return created;
 }
 
 async function load(id: string) {

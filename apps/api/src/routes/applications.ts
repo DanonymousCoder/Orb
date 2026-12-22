@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import {
   DOCUMENT_TYPES,
   DOCUMENT_TYPE_LABELS,
+  PRIVACY_NOTICE_VERSION,
   staffAccess,
   type Application,
   type ApplicationStatus,
@@ -176,6 +177,11 @@ function addAudit(
   app.updatedAt = timestamp;
 }
 
+/** True when the applicant accepted the privacy notice in force now. */
+export function hasCurrentConsent(app: Application): boolean {
+  return app.applicant.consentNoticeVersion === PRIVACY_NOTICE_VERSION;
+}
+
 /** What the applicant may learn about their own application. */
 function applicantView(app: Application) {
   return { id: app.id, status: app.status };
@@ -323,6 +329,21 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     return app;
   }
 
+  /**
+   * Replies 428 unless the applicant accepted the current privacy notice. Nothing an
+   * applicant sends is stored or read until they have.
+   */
+  function requireConsent(reply: FastifyReply, app: Application): boolean {
+    if (hasCurrentConsent(app)) return true;
+    reply.status(428).send({
+      statusCode: 428,
+      error: 'Precondition Required',
+      message: 'Please read and accept the privacy notice before continuing.',
+      noticeVersion: PRIVACY_NOTICE_VERSION,
+    });
+    return false;
+  }
+
   function visibleApplications(staff: StaffUser): Application[] {
     return Array.from(applicationStore.values()).filter((a) =>
       canAccessBusiness(staff, a.businessId),
@@ -382,6 +403,46 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
         city: applicant.city,
       },
       expiresAt: app.tokenExpiresAt,
+      consent: {
+        noticeVersion: PRIVACY_NOTICE_VERSION,
+        accepted: hasCurrentConsent(app),
+      },
+    };
+  });
+
+  // POST /applications/:token/consent - applicant accepts the privacy notice they were shown.
+  // The version must be the one in force, so nobody is held to text they did not see.
+  fastify.post<{
+    Params: { id: string };
+    Body: { noticeVersion?: unknown };
+  }>('/applications/:id/consent', { preHandler: [documentsRateLimiter] }, async (req, reply) => {
+    const app = editableByApplicant(reply, req.params.id, 'Valid applicant token required');
+    if (!app) return reply;
+
+    const noticeVersion = req.body?.noticeVersion;
+    if (typeof noticeVersion !== 'string' || !noticeVersion) {
+      return reply.badRequest('noticeVersion is required');
+    }
+    if (noticeVersion !== PRIVACY_NOTICE_VERSION) {
+      return reply.status(409).send({
+        statusCode: 409,
+        error: 'Conflict',
+        message: 'The privacy notice has changed. Please reload the page and read the new one.',
+        noticeVersion: PRIVACY_NOTICE_VERSION,
+      });
+    }
+
+    if (!hasCurrentConsent(app)) {
+      const now = new Date().toISOString();
+      app.applicant.consentedAt = now;
+      app.applicant.consentNoticeVersion = noticeVersion;
+      addAudit(app, 'CONSENT_ACCEPTED', 'applicant', { noticeVersion }, now);
+    }
+
+    return {
+      message: 'Privacy notice accepted',
+      consent: { noticeVersion, acceptedAt: app.applicant.consentedAt },
+      application: applicantView(app),
     };
   });
 
@@ -401,10 +462,9 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     const app = editableByApplicant(reply, req.params.id, 'Valid applicant token required');
     if (!app) return reply;
 
+    if (!requireConsent(reply, app)) return reply;
+
     const body = req.body || {};
-    if (body.consent !== true) {
-      return reply.badRequest('Consent to verification is required');
-    }
 
     const keys = ['phoneNumber', 'vehiclePlateNumber', 'vehicleMake', 'vehicleYear', 'city'] as const;
     const values: Partial<Record<(typeof keys)[number], string>> = {};
@@ -449,7 +509,6 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
         changed.push(key);
       }
     }
-    applicant.consentedAt ??= new Date().toISOString();
     addAudit(app, 'APPLICANT_DETAILS_CONFIRMED', 'applicant', { changed });
 
     return { message: 'Details saved', application: applicantView(app) };
@@ -625,6 +684,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     const unauthorized = 'Valid applicant token required to attach documents';
     const app = editableByApplicant(reply, req.params.id, unauthorized);
     if (!app) return reply;
+    if (!requireConsent(reply, app)) return reply;
 
     const { type, contentBase64 } = req.body || {};
     // The end of a long name is kept, so the extension survives
@@ -767,6 +827,8 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
     if (!SUBMITTABLE_STATUSES.includes(app.status)) {
       return reply.conflict(`Application is ${app.status} and cannot be submitted again`);
     }
+
+    if (!requireConsent(reply, app)) return reply;
 
     let config;
     try {

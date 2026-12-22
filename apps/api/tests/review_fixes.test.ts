@@ -12,6 +12,7 @@ import { createObjectStorage } from '../src/providers/storage.js';
 import { SnapshotPersistence } from '../src/state/persistence.js';
 import { computeHexHammingDistance } from '@orb/rules';
 import { syntheticImage, syntheticJpeg } from './helpers/images.js';
+import { acceptNotice } from './helpers/consent.js';
 
 const app = buildApp();
 afterAll(() => app.close());
@@ -41,7 +42,9 @@ async function create(extra: Record<string, string> = {}) {
     },
   });
   expect(res.statusCode).toBe(201);
-  return res.json() as Application;
+  const created = res.json() as Application;
+  await acceptNotice(app, created.token);
+  return created;
 }
 
 const upload = (token: string, type: DocumentType, contentBase64: string) =>
@@ -286,14 +289,12 @@ describe('business access', () => {
 });
 
 describe('applicant details', () => {
-  it('saves them with consent, without letting the applicant replace staff-entered references', async () => {
+  it('saves them without letting the applicant replace staff-entered references', async () => {
     const created = await create({ vehiclePlateNumber: 'KJA-428AA' });
     const url = `/applications/${created.token}/details`;
-    expect((await post(url, { phoneNumber: '+234811' }, {})).statusCode).toBe(400);
     const res = await post(
       url,
       {
-        consent: true,
         phoneNumber: '+234811',
         vehiclePlateNumber: 'ZZZ999ZZ',
         city: 'Lagos',
@@ -313,8 +314,8 @@ describe('applicant details', () => {
   it('lets the applicant supply and later correct a plate staff left blank', async () => {
     const created = await create();
     const url = `/applications/${created.token}/details`;
-    await post(url, { consent: true, vehiclePlateNumber: 'abc123xy' }, {});
-    await post(url, { consent: true, vehiclePlateNumber: 'KJA-428AA' }, {});
+    await post(url, { vehiclePlateNumber: 'abc123xy' }, {});
+    await post(url, { vehiclePlateNumber: 'KJA-428AA' }, {});
     expect((await load(created.id)).applicant.vehiclePlateNumber).toBe('KJA-428AA');
   });
 });

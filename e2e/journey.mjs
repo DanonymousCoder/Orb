@@ -165,6 +165,16 @@ try {
     await driver.getByRole('button', { name: '6 · Review' }).isDisabled(),
     'later steps cannot be skipped to',
   );
+  check(
+    await driver.getByRole('button', { name: 'Start' }).isDisabled(),
+    'cannot start before accepting the privacy notice',
+  );
+  await driver.getByText('Read the full notice').click();
+  check(
+    await driver.getByText('How long we keep it').isVisible(),
+    'the full privacy notice opens on the welcome screen',
+  );
+  await driver.getByText('I have read how my information is used').click();
   await driver.getByRole('button', { name: 'Start' }).click();
   check(
     (await driver.getByPlaceholder('e.g. Full Legal Name').getAttribute('readonly')) !== null,
@@ -172,10 +182,13 @@ try {
   );
   await driver.getByPlaceholder('e.g. KJA-428AA').fill('KJA-428AA');
   await driver.getByPlaceholder('e.g. Lagos').fill('Ibadan');
-  await driver.getByText('I agree to Orb verifying').click();
   await driver.getByRole('button', { name: 'Continue' }).click();
   await driver.getByText('Document checklist').waitFor();
   check((await load(created.id)).applicant.city === 'Ibadan', 'edited details reach the API');
+  check(
+    (await load(created.id)).auditLog.some((e) => e.type === 'CONSENT_ACCEPTED'),
+    'accepting the privacy notice is in the audit log',
+  );
 
   const uploadDoc = async (title, file) => {
     await driver.getByText(title, { exact: true }).first().click();
@@ -284,6 +297,13 @@ try {
 
   // Reused image across applications
   const copy = await make('Adaeze Okafor');
+  // The browser accepts the privacy notice on the welcome screen; here the API is called directly
+  const noticeVersion = (
+    await (await staffCtx.request.get(`${WEB}/api/apply/validate/${copy.token}`)).json()
+  ).consent.noticeVersion;
+  await staffCtx.request.post(`${WEB}/api/applications/${copy.token}/consent`, {
+    data: { noticeVersion },
+  });
   for (const type of ['hackney_permit', 'vio_certificate']) {
     await staffCtx.request.post(`${WEB}/api/applications/${copy.token}/documents`, {
       data: {
@@ -311,8 +331,8 @@ try {
   const twin = await make('Adaeze Okafor');
   twinId = twin.id;
   await driver.goto(`${WEB}/apply/${twin.token}`);
+  await driver.getByText('I have read how my information is used').click();
   await driver.getByRole('button', { name: 'Start' }).click();
-  await driver.getByText('I agree to Orb verifying').click();
   await driver.getByRole('button', { name: 'Continue' }).click();
   await uploadDoc('Hackney Permit', image(1));
   await uploadDoc('VIO Inspection Certificate', image(5));

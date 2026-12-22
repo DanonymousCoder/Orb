@@ -14,7 +14,10 @@ export interface Applicant {
   vehicleMake?: string;
   vehicleYear?: string;
   city?: string;
+  /** When the applicant accepted the privacy notice named by consentNoticeVersion. */
   consentedAt?: string;
+  /** The PRIVACY_NOTICE_VERSION the applicant accepted. */
+  consentNoticeVersion?: string;
 }
 
 export interface Application {
