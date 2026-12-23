@@ -18,6 +18,8 @@ interface ScreenWelcomeProps {
   notice: PrivacyNotice;
   /** True when this applicant already accepted the notice in force. */
   noticeAccepted: boolean;
+  /** True when the applicant accepted an earlier version and is being asked again. */
+  noticeUpdated?: boolean;
   partnerName?: string;
   location?: string;
   requiredDocuments?: Array<{ type: string; label: string; required?: boolean }>;
@@ -27,6 +29,7 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
   onStart,
   notice,
   noticeAccepted,
+  noticeUpdated = false,
   partnerName = 'Wheelers',
   location = 'Lagos',
   requiredDocuments = [
@@ -126,8 +129,14 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
               {notice.title}
             </h2>
           </div>
+          {noticeUpdated && (
+            <p role="status" className="text-[14px] font-medium text-[#075E57] leading-snug">
+              We&apos;ve updated this notice since you last accepted it. Please read it again before
+              you continue.
+            </p>
+          )}
           <p className="text-[14px] leading-snug">{notice.summary}</p>
-          <details className="group">
+          <details>
             <summary className="cursor-pointer text-[14px] font-medium text-[#075E57] underline underline-offset-2">
               Read the full notice
             </summary>

@@ -5,6 +5,7 @@ import {
   type Application,
   type StaffUser,
 } from '@orb/shared';
+import { loadBusinessConfig } from '@orb/config';
 import { buildApp } from '../src/app.js';
 import { resetRateLimits } from '../src/auth/rate-limit.js';
 import { signSession } from '../src/auth/session.js';
@@ -89,9 +90,13 @@ describe('privacy notice', () => {
     const created = await createWithoutConsent();
 
     const validated = await app.inject({ method: 'GET', url: `/apply/validate/${created.token}` });
+    // The applicant is shown the notice the API itself checks, named for their business
+    const wheelers = loadBusinessConfig('wheelers');
     expect(validated.json().consent).toEqual({
       noticeVersion: PRIVACY_NOTICE_VERSION,
       accepted: false,
+      updatedSinceAccepted: false,
+      notice: privacyNotice(wheelers.displayName ?? wheelers.name),
     });
 
     const res = await consent(created.token, PRIVACY_NOTICE_VERSION);
@@ -160,6 +165,7 @@ describe('privacy notice', () => {
 
     const validated = await app.inject({ method: 'GET', url: '/apply/validate/tok_old_notice' });
     expect(validated.json().consent.accepted).toBe(false);
+    expect(validated.json().consent.updatedSinceAccepted).toBe(true);
     expect((await upload('tok_old_notice')).statusCode).toBe(428);
 
     await acceptNotice(app, 'tok_old_notice');
@@ -167,6 +173,78 @@ describe('privacy notice', () => {
     expect(after.applicant.consentNoticeVersion).toBe(PRIVACY_NOTICE_VERSION);
     expect(after.auditLog.filter((e) => e.type === 'CONSENT_ACCEPTED')).toHaveLength(1);
     expect((await upload('tok_old_notice')).statusCode).toBe(200);
+    const revalidated = await app.inject({ method: 'GET', url: '/apply/validate/tok_old_notice' });
+    expect(revalidated.json().consent.updatedSinceAccepted).toBe(false);
+  });
+
+  it('tells applicants who ticked the old details-screen checkbox why they are asked again', async () => {
+    const now = new Date().toISOString();
+    seedTestApplications([
+      {
+        id: 'app-legacy-consent',
+        token: 'tok_legacy_consent',
+        tokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        businessId: 'wheelers',
+        // Recorded by the old details screen: a time but no notice version
+        applicant: {
+          id: 'usr-legacy',
+          fullName: 'Bola Ige',
+          phoneNumber: '+2348000000004',
+          consentedAt: now,
+        },
+        status: 'draft',
+        riskLevel: 'low',
+        documents: [],
+        checkResults: [],
+        auditLog: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    const res = await app.inject({ method: 'GET', url: '/apply/validate/tok_legacy_consent' });
+    expect(res.json().consent).toMatchObject({ accepted: false, updatedSinceAccepted: true });
+    expect((await upload('tok_legacy_consent')).statusCode).toBe(428);
+  });
+
+  it('has its own rate limit, with a message about the notice rather than uploads', async () => {
+    const previous = process.env.RATE_LIMIT_CONSENT_MAX;
+    process.env.RATE_LIMIT_CONSENT_MAX = '2';
+    try {
+      const created = await createWithoutConsent();
+      expect((await consent(created.token, PRIVACY_NOTICE_VERSION)).statusCode).toBe(200);
+      expect((await consent(created.token, PRIVACY_NOTICE_VERSION)).statusCode).toBe(200);
+      const limited = await consent(created.token, PRIVACY_NOTICE_VERSION);
+      expect(limited.statusCode).toBe(429);
+      expect(limited.json().message).toContain('privacy notice');
+      // Accepting the notice used none of the upload allowance
+      expect((await upload(created.token)).statusCode).toBe(200);
+    } finally {
+      if (previous === undefined) delete process.env.RATE_LIMIT_CONSENT_MAX;
+      else process.env.RATE_LIMIT_CONSENT_MAX = previous;
+    }
+  });
+
+  it('refuses to name a controller it cannot load, rather than guess one', async () => {
+    const now = new Date().toISOString();
+    seedTestApplications([
+      {
+        id: 'app-unknown-business',
+        token: 'tok_unknown_business',
+        tokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        businessId: 'no-such-business',
+        applicant: { id: 'usr-unknown', fullName: 'Ada Obi', phoneNumber: '+2348000000003' },
+        status: 'draft',
+        riskLevel: 'low',
+        documents: [],
+        checkResults: [],
+        auditLog: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    const res = await app.inject({ method: 'GET', url: '/apply/validate/tok_unknown_business' });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).not.toContain('no-such-business decides');
   });
 
   it('names the controller and states the provisional retention periods', () => {

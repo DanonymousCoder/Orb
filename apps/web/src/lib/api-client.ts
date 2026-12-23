@@ -1,4 +1,11 @@
-import type { Application, ApplicationStatus, DocumentType, Document, StaffUser } from '@orb/shared';
+import type {
+  Application,
+  ApplicationStatus,
+  DocumentType,
+  Document,
+  PrivacyNotice,
+  StaffUser,
+} from '@orb/shared';
 
 import { clearStaffSession, setStaffSession } from './auth';
 
@@ -22,8 +29,14 @@ export interface ApplicantInvite {
     vehicleYear?: string;
     city?: string;
   };
-  /** The privacy notice in force and whether this applicant has accepted it. */
-  consent: { noticeVersion: string; accepted: boolean };
+  /** The privacy notice in force, as the API checks it, and whether this applicant accepted it. */
+  consent: {
+    noticeVersion: string;
+    accepted: boolean;
+    /** True when the applicant accepted an earlier version of the notice. */
+    updatedSinceAccepted: boolean;
+    notice: PrivacyNotice;
+  };
 }
 
 function resolveUrl(path: string): string {
@@ -79,6 +92,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         clearStaffSession();
         window.location.assign(`/signin?redirect=${encodeURIComponent(pathname)}`);
       }
+    }
+    // The privacy notice changed since this page loaded: reloading fetches the new
+    // notice and brings the applicant back to the welcome screen to accept it
+    if (response.status === 428 && typeof window !== 'undefined') {
+      window.location.reload();
     }
     throw new ApiError(response.status, message);
   }

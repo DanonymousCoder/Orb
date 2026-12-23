@@ -133,7 +133,7 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         time,
         tz,
         title: 'Privacy notice accepted',
-        description: `The applicant accepted privacy notice version ${String(detail.noticeVersion)} before uploading anything.`,
+        description: `The applicant accepted privacy notice version ${String(detail.noticeVersion)}.`,
         actor: `${app.applicant.fullName} · Applicant`,
         icon: Lock,
         iconBg: 'bg-slate-100 text-slate-600',

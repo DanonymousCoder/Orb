@@ -4,6 +4,7 @@ import {
   DOCUMENT_TYPES,
   DOCUMENT_TYPE_LABELS,
   PRIVACY_NOTICE_VERSION,
+  privacyNotice,
   staffAccess,
   type Application,
   type ApplicationStatus,
@@ -49,6 +50,15 @@ const documentsRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 30,
   message: 'Too many document uploads. Please wait a moment and try again.',
+});
+
+const consentRateLimiter = createRateLimiter({
+  name: 'applicant-consent',
+  envVarMax: 'RATE_LIMIT_CONSENT_MAX',
+  envVarWindowMs: 'RATE_LIMIT_CONSENT_WINDOW_MS',
+  windowMs: 60 * 1000,
+  max: 15,
+  message: 'Too many attempts to accept the privacy notice. Please wait a moment and try again.',
 });
 
 const submitRateLimiter = createRateLimiter({
@@ -178,8 +188,18 @@ function addAudit(
 }
 
 /** True when the applicant accepted the privacy notice in force now. */
-export function hasCurrentConsent(app: Application): boolean {
+function hasCurrentConsent(app: Application): boolean {
   return app.applicant.consentNoticeVersion === PRIVACY_NOTICE_VERSION;
+}
+
+/**
+ * The name the applicant knows the business by, as the web app shows it. It names the
+ * data controller in the privacy notice, so a config that fails to load is an error,
+ * never a fallback name.
+ */
+function partnerName(businessId: string): string {
+  const config = loadBusinessConfig(businessId);
+  return config.displayName ?? config.name;
 }
 
 /** What the applicant may learn about their own application. */
@@ -403,9 +423,15 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
         city: applicant.city,
       },
       expiresAt: app.tokenExpiresAt,
+      // The notice is sent from here, not bundled in the web app, so the text an
+      // applicant accepts is always the version this API checks, even mid-deploy
       consent: {
         noticeVersion: PRIVACY_NOTICE_VERSION,
         accepted: hasCurrentConsent(app),
+        // They agreed to an earlier version (or, before versions, to the old details-screen
+        // checkbox), so the welcome screen says why it asks again
+        updatedSinceAccepted: Boolean(applicant.consentedAt) && !hasCurrentConsent(app),
+        notice: privacyNotice(partnerName(app.businessId)),
       },
     };
   });
@@ -415,7 +441,7 @@ export const applicationRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post<{
     Params: { id: string };
     Body: { noticeVersion?: unknown };
-  }>('/applications/:id/consent', { preHandler: [documentsRateLimiter] }, async (req, reply) => {
+  }>('/applications/:id/consent', { preHandler: [consentRateLimiter] }, async (req, reply) => {
     const app = editableByApplicant(reply, req.params.id, 'Valid applicant token required');
     if (!app) return reply;
 

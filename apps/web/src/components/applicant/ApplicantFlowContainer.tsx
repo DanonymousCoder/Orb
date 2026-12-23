@@ -10,8 +10,8 @@ import { ScreenPreviewCheck } from './ScreenPreviewCheck';
 import { ScreenReviewSubmit, type ReviewSubmitDocument } from './ScreenReviewSubmit';
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { loadBusinessConfig } from '@orb/config';
-import { privacyNotice, type DocumentType } from '@orb/shared';
-import { orbApiClient, type ApplicantInvite } from '@/lib/api-client';
+import type { DocumentType } from '@orb/shared';
+import { ApiError, orbApiClient, type ApplicantInvite } from '@/lib/api-client';
 
 interface ApplicantFlowContainerProps {
   token: string;
@@ -24,10 +24,9 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
 }) => {
   const config = loadBusinessConfig(invite.businessId);
   const needsFix = invite.status === 'needs_fix';
-  const notice = privacyNotice(config.displayName ?? config.name);
-  const [noticeAccepted, setNoticeAccepted] = useState(
-    invite.consent.accepted && invite.consent.noticeVersion === notice.version,
-  );
+  // Shown exactly as the API sent it, so the version accepted is the one it checks
+  const { notice } = invite.consent;
+  const [noticeAccepted, setNoticeAccepted] = useState(invite.consent.accepted);
   // A returning applicant with a fix request goes straight to the checklist,
   // unless the privacy notice changed since they accepted it
   const firstStep = needsFix && noticeAccepted ? 3 : 1;
@@ -227,9 +226,16 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 requiredDocuments={config.requiredDocuments}
                 notice={notice}
                 noticeAccepted={noticeAccepted}
+                noticeUpdated={invite.consent.updatedSinceAccepted}
                 onStart={async () => {
                   if (!noticeAccepted) {
-                    await orbApiClient.acceptPrivacyNotice(token, notice.version);
+                    try {
+                      await orbApiClient.acceptPrivacyNotice(token, notice.version);
+                    } catch (err) {
+                      // The notice changed after this page loaded: show the new one
+                      if (err instanceof ApiError && err.status === 409) window.location.reload();
+                      throw err;
+                    }
                     setNoticeAccepted(true);
                   }
                   goToStep(needsFix ? 3 : 2);
