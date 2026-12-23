@@ -3,6 +3,7 @@ import { staffAccess, type Application, type StaffUser } from '@orb/shared';
 import { buildApp } from '../src/app.js';
 import { resetRateLimits } from '../src/auth/rate-limit.js';
 import { signSession } from '../src/auth/session.js';
+import { acceptNotice } from './helpers/consent.js';
 
 const app = buildApp();
 afterAll(() => app.close());
@@ -25,7 +26,9 @@ async function create() {
     fullName: 'Ada Obi',
     phoneNumber: '+2348000000000',
   });
-  return res.json() as Application;
+  const created = res.json() as Application;
+  await acceptNotice(app, created.token);
+  return created;
 }
 
 describe('staff roles', () => {

@@ -5,6 +5,7 @@ import { signSession } from '../src/auth/session.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
 import { syntheticImage } from './helpers/images.js';
+import { acceptNotice } from './helpers/consent.js';
 
 // Stub extraction returns fixed expiry dates, so pin "today" to keep these deterministic
 beforeAll(() => {
@@ -43,7 +44,9 @@ async function createApplication(overrides: Record<string, string> = {}) {
     },
   });
   expect(response.statusCode).toBe(201);
-  return response.json() as { id: string; token: string };
+  const created = response.json() as { id: string; token: string };
+  await acceptNotice(app, created.token);
+  return created;
 }
 
 async function attach(idOrToken: string, type: DocumentType, imageSeed: string) {
@@ -92,6 +95,7 @@ describe('POST /applications/:id/submit', () => {
     expect(application.checkResults.length).toBeGreaterThan(0);
     expect(application.auditLog.map((e: { type: string }) => e.type)).toEqual([
       'APPLICATION_CREATED',
+      'CONSENT_ACCEPTED',
       'DOCUMENT_ATTACHED',
       'DOCUMENT_ATTACHED',
       'APPLICATION_SUBMITTED',

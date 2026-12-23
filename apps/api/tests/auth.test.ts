@@ -11,6 +11,7 @@ import {
 import { resetRateLimits } from '../src/auth/rate-limit.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { SAMPLE_APPLICATIONS } from './fixtures/applicants.js';
+import { acceptNotice } from './helpers/consent.js';
 
 describe('Auth & Session Security', () => {
   const app = buildApp();
@@ -374,6 +375,7 @@ describe('Auth & Session Security', () => {
       });
       expect(createRes.statusCode).toBe(201);
       const createdApp = createRes.json();
+      await acceptNotice(app, createdApp.token);
 
       // Submit the application at 10:00:00 using the applicant token
       await app.inject({

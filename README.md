@@ -145,3 +145,7 @@ Reusing a file across cases is itself reported as image reuse.
 > All real documents and the `/sample-docs/` folder are strictly excluded in `.gitignore`.
 >
 > **API Keys:** All sensitive API keys (e.g. `GEMINI_API_KEY`, `KYC_API_KEY`, `SESSION_SECRET`) reside **exclusively in `apps/api`** and are never exposed to the web frontend client.
+
+## Data Protection
+
+Orb is the data processor for each business it checks documents for. Applicants must accept a versioned privacy notice (`packages/shared/src/privacy-notice.ts`) before they can upload anything, and the acceptance is recorded in the audit log. The DPA, DPIA, retention schedule and cross-border transfer basis are drafts in [docs/privacy/](docs/privacy/README.md). **No real driver document may be processed until a lawyer has reviewed them and the DPA is signed.**

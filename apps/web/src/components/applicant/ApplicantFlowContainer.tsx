@@ -11,7 +11,7 @@ import { ScreenReviewSubmit, type ReviewSubmitDocument } from './ScreenReviewSub
 import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { loadBusinessConfig } from '@orb/config';
 import type { DocumentType } from '@orb/shared';
-import { orbApiClient, type ApplicantInvite } from '@/lib/api-client';
+import { ApiError, orbApiClient, type ApplicantInvite } from '@/lib/api-client';
 
 interface ApplicantFlowContainerProps {
   token: string;
@@ -24,8 +24,12 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
 }) => {
   const config = loadBusinessConfig(invite.businessId);
   const needsFix = invite.status === 'needs_fix';
-  // A returning applicant with a fix request goes straight to the checklist
-  const firstStep = needsFix ? 3 : 1;
+  // Shown exactly as the API sent it, so the version accepted is the one it checks
+  const { notice } = invite.consent;
+  const [noticeAccepted, setNoticeAccepted] = useState(invite.consent.accepted);
+  // A returning applicant with a fix request goes straight to the checklist,
+  // unless the privacy notice changed since they accepted it
+  const firstStep = needsFix && noticeAccepted ? 3 : 1;
   const [currentStep, setCurrentStep] = useState<number>(firstStep);
   const [furthestStep, setFurthestStep] = useState<number>(firstStep);
   const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
@@ -220,7 +224,25 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
               <ScreenWelcome
                 partnerName={config.displayName}
                 requiredDocuments={config.requiredDocuments}
-                onStart={() => goToStep(2)}
+                notice={notice}
+                noticeAccepted={noticeAccepted}
+                noticeUpdated={invite.consent.updatedSinceAccepted}
+                onStart={async () => {
+                  if (!noticeAccepted) {
+                    try {
+                      await orbApiClient.acceptPrivacyNotice(token, {
+                        noticeVersion: invite.consent.noticeVersion,
+                        noticeFingerprint: invite.consent.noticeFingerprint,
+                      });
+                    } catch (err) {
+                      // The notice changed after this page loaded: show the new one
+                      if (err instanceof ApiError && err.status === 409) window.location.reload();
+                      throw err;
+                    }
+                    setNoticeAccepted(true);
+                  }
+                  goToStep(needsFix ? 3 : 2);
+                }}
               />
             )}
 
@@ -243,7 +265,6 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                     vehicleMake: details.vehicleMake,
                     vehicleYear: details.vehicleYear,
                     city: details.city,
-                    consent: details.agreed,
                   });
                   setApplicantData((prev) => ({
                     ...prev,

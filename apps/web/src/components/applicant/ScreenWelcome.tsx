@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ShieldCheck,
   CreditCard,
@@ -7,11 +7,19 @@ import {
   Files,
   Receipt,
   Lock,
+  Check,
 } from 'lucide-react';
+import type { PrivacyNotice } from '@orb/shared';
 import { Button } from '@/components/Button';
 
 interface ScreenWelcomeProps {
-  onStart: () => void;
+  /** Records acceptance of the notice (when needed) and moves on. Rejects with a message. */
+  onStart: () => Promise<void>;
+  notice: PrivacyNotice;
+  /** True when this applicant already accepted the notice in force. */
+  noticeAccepted: boolean;
+  /** True when the applicant accepted an earlier version and is being asked again. */
+  noticeUpdated?: boolean;
   partnerName?: string;
   location?: string;
   requiredDocuments?: Array<{ type: string; label: string; required?: boolean }>;
@@ -19,6 +27,9 @@ interface ScreenWelcomeProps {
 
 export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
   onStart,
+  notice,
+  noticeAccepted,
+  noticeUpdated = false,
   partnerName = 'Wheelers',
   location = 'Lagos',
   requiredDocuments = [
@@ -29,6 +40,22 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
     { type: 'receipt', label: 'Receipt / Insurance Certificate', required: false },
   ],
 }) => {
+  const [agreed, setAgreed] = useState(noticeAccepted);
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+
+  const handleStart = async () => {
+    if (!agreed || isStarting) return;
+    setIsStarting(true);
+    setStartError(null);
+    try {
+      await onStart();
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setIsStarting(false);
+    }
+  };
+
   return (
     <div className="flex flex-col flex-1 justify-between">
       {/* Content Section */}
@@ -91,18 +118,69 @@ export const ScreenWelcome: React.FC<ScreenWelcomeProps> = ({
           </div>
         </div>
 
-        {/* Information Panel */}
-        <div className="p-4 rounded-[12px] bg-[#EDF6F4] flex items-center gap-3 text-slate-800">
-          <Lock className="w-5 h-5 text-[#075E57] shrink-0" strokeWidth={1.8} />
-          <p className="text-[14px] text-slate-800 font-normal leading-snug">
-            Your documents are used only for verification
-          </p>
-        </div>
+        {/* Privacy notice: must be accepted before anything is uploaded */}
+        <section
+          aria-labelledby="privacy-notice-title"
+          className="p-4 rounded-[12px] bg-[#EDF6F4] space-y-3 text-slate-800"
+        >
+          <div className="flex items-center gap-3">
+            <Lock className="w-5 h-5 text-[#075E57] shrink-0" strokeWidth={1.8} />
+            <h2 id="privacy-notice-title" className="text-[15px] font-semibold text-slate-900">
+              {notice.title}
+            </h2>
+          </div>
+          {noticeUpdated && (
+            <p role="status" className="text-[14px] font-medium text-[#075E57] leading-snug">
+              We&apos;ve updated this notice since you last accepted it. Please read it again before
+              you continue.
+            </p>
+          )}
+          <p className="text-[14px] leading-snug">{notice.summary}</p>
+          <details>
+            <summary className="cursor-pointer text-[14px] font-medium text-[#075E57] underline underline-offset-2">
+              Read the full notice
+            </summary>
+            <div className="pt-3 space-y-3">
+              {notice.sections.map((section) => (
+                <div key={section.heading} className="space-y-1">
+                  <h3 className="text-[14px] font-semibold text-slate-900">{section.heading}</h3>
+                  <p className="text-[13.5px] text-slate-700 leading-snug">{section.body}</p>
+                </div>
+              ))}
+              <p className="text-[12px] text-slate-500">Notice version {notice.version}</p>
+            </div>
+          </details>
+          <label className="relative flex items-start gap-3.5 pt-1 cursor-pointer select-none group">
+            <input
+              type="checkbox"
+              checked={agreed}
+              disabled={noticeAccepted}
+              onChange={(e) => setAgreed(e.target.checked)}
+              className="peer sr-only"
+            />
+            <div
+              aria-hidden="true"
+              className={`peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#075E57] w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                agreed
+                  ? 'bg-[#075E57] text-white'
+                  : 'border-2 border-slate-300 bg-white group-hover:border-slate-400'
+              }`}
+            >
+              {agreed && <Check className="w-4 h-4 stroke-[2.5]" />}
+            </div>
+            <span className="text-[14px] text-slate-800 leading-snug">{notice.acceptLabel}</span>
+          </label>
+        </section>
       </div>
 
       {/* Sticky Bottom Actions */}
       <div className="p-6 pt-3 pb-8 border-t border-slate-100 bg-white space-y-2.5">
-        <Button onClick={onStart} variant="primary">
+        {startError && (
+          <p role="alert" className="text-center text-[13px] text-rose-700">
+            {startError}
+          </p>
+        )}
+        <Button onClick={handleStart} disabled={!agreed} isLoading={isStarting} variant="primary">
           Start
         </Button>
         <p className="text-center text-[13px] text-slate-500 font-normal">

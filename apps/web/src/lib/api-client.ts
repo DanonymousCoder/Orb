@@ -1,4 +1,11 @@
-import type { Application, ApplicationStatus, DocumentType, Document, StaffUser } from '@orb/shared';
+import type {
+  Application,
+  ApplicationStatus,
+  DocumentType,
+  Document,
+  PrivacyNotice,
+  StaffUser,
+} from '@orb/shared';
 
 import { clearStaffSession, setStaffSession } from './auth';
 
@@ -21,6 +28,16 @@ export interface ApplicantInvite {
     vehicleMake?: string;
     vehicleYear?: string;
     city?: string;
+  };
+  /** The privacy notice in force, as the API checks it, and whether this applicant accepted it. */
+  consent: {
+    noticeVersion: string;
+    /** Identifies the exact text shown; sent back on acceptance. */
+    noticeFingerprint: string;
+    accepted: boolean;
+    /** True when the applicant accepted an earlier version of the notice. */
+    updatedSinceAccepted: boolean;
+    notice: PrivacyNotice;
   };
 }
 
@@ -77,6 +94,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         clearStaffSession();
         window.location.assign(`/signin?redirect=${encodeURIComponent(pathname)}`);
       }
+    }
+    // The privacy notice changed since this page loaded: reloading fetches the new
+    // notice and brings the applicant back to the welcome screen to accept it
+    if (response.status === 428 && typeof window !== 'undefined') {
+      window.location.reload();
     }
     throw new ApiError(response.status, message);
   }
@@ -152,7 +174,23 @@ export const orbApiClient = {
   },
 
   /**
-   * Applicant confirms contact and vehicle details and consents to verification.
+   * Applicant accepts the privacy notice they were shown. Required before any upload.
+   */
+  async acceptPrivacyNotice(
+    token: string,
+    shown: { noticeVersion: string; noticeFingerprint: string },
+  ): Promise<{
+    message: string;
+    consent: { noticeVersion: string; noticeFingerprint: string; acceptedAt: string };
+  }> {
+    return request(`/applications/${encodeURIComponent(token)}/consent`, {
+      method: 'POST',
+      body: JSON.stringify(shown),
+    });
+  },
+
+  /**
+   * Applicant confirms contact and vehicle details.
    */
   async saveApplicantDetails(
     token: string,
@@ -162,7 +200,6 @@ export const orbApiClient = {
       vehicleMake?: string;
       vehicleYear?: string;
       city?: string;
-      consent: boolean;
     },
   ): Promise<{ message: string; application: ApplicantApplication }> {
     return request(`/applications/${encodeURIComponent(token)}/details`, {

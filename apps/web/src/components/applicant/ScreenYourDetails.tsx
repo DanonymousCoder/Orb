@@ -4,7 +4,6 @@ import {
   Scan,
   ListChecks,
   CheckCircle2,
-  Check,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 
@@ -16,7 +15,6 @@ interface ScreenYourDetailsProps {
     vehicleMake?: string;
     vehicleYear?: string;
     city?: string;
-    agreed: boolean;
   }) => Promise<void>;
   /** The name and plate staff entered are what documents are checked against. */
   nameLocked?: boolean;
@@ -48,12 +46,11 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
   const [vehicleMake, setVehicleMake] = useState(initialMake);
   const [vehicleYear, setVehicleYear] = useState(initialYear);
   const [city, setCity] = useState(initialCity);
-  const [agreed, setAgreed] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const isFormValid = agreed && fullName.trim().length > 0 && phoneNumber.trim().length > 0;
+  const isFormValid = fullName.trim().length > 0 && phoneNumber.trim().length > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,7 +65,6 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
         vehicleMake: vehicleMake.trim(),
         vehicleYear: vehicleYear.trim(),
         city: city.trim(),
-        agreed,
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Your details could not be saved.');
@@ -198,30 +194,6 @@ export const ScreenYourDetails: React.FC<ScreenYourDetailsProps> = ({
             />
           </div>
 
-          {/* Consent Checkbox */}
-          <label
-            className="relative flex items-start gap-3.5 pt-2 cursor-pointer select-none group"
-          >
-            <input
-              type="checkbox"
-              checked={agreed}
-              onChange={(e) => setAgreed(e.target.checked)}
-              className="peer sr-only"
-            />
-            <div
-              aria-hidden="true"
-              className={`peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[#075E57] w-6 h-6 rounded-[6px] flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
-                agreed
-                  ? 'bg-[#075E57] text-white'
-                  : 'border-2 border-slate-300 bg-white group-hover:border-slate-400'
-              }`}
-            >
-              {agreed && <Check className="w-4 h-4 stroke-[2.5]" />}
-            </div>
-            <span className="text-[14px] text-slate-800 leading-snug">
-              I agree to Orb verifying my documents and sharing the result with {partnerName}.
-            </span>
-          </label>
         </form>
 
         {/* Information Panel: Verifying for Wheelers */}

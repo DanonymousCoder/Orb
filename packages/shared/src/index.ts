@@ -6,3 +6,4 @@ export * from './types/application.js';
 export * from './types/auth.js';
 export * from './constants.js';
 export * from './access.js';
+export * from './privacy-notice.js';

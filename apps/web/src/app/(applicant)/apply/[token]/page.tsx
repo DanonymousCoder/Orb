@@ -61,6 +61,10 @@ export default async function ApplicantApplyPage({ params }: ApplyPageProps) {
     }
   }
 
+  // An API older than this web app sends no privacy notice, so consent cannot be asked
+  // for: treat it like an API that is still being deployed rather than crash
+  if (invite && !invite.consent?.notice) invite = null;
+
   if (!invite && !validationError) {
     validationError = {
       statusCode: 503,

@@ -128,12 +128,26 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         icon: UserCheck,
         iconBg: 'bg-blue-50 text-blue-700 border border-blue-200',
       };
+    case 'CONSENT_ACCEPTED':
+      return {
+        time,
+        tz,
+        title: 'Privacy notice accepted',
+        description: `The applicant accepted privacy notice version ${String(detail.noticeVersion)}${
+          typeof detail.noticeFingerprint === 'string'
+            ? ` (text fingerprint ${detail.noticeFingerprint.replace(/^sha256:/, '').slice(0, 12)})`
+            : ''
+        }.`,
+        actor: `${app.applicant.fullName} · Applicant`,
+        icon: Lock,
+        iconBg: 'bg-slate-100 text-slate-600',
+      };
     case 'APPLICANT_DETAILS_CONFIRMED':
       return {
         time,
         tz,
         title: 'Details confirmed',
-        description: 'The applicant confirmed their details and consented to verification.',
+        description: 'The applicant confirmed their contact and vehicle details.',
         actor: `${app.applicant.fullName} · Applicant`,
         icon: UserCheck,
         iconBg: 'bg-slate-100 text-slate-600',
