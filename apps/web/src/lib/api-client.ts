@@ -32,6 +32,8 @@ export interface ApplicantInvite {
   /** The privacy notice in force, as the API checks it, and whether this applicant accepted it. */
   consent: {
     noticeVersion: string;
+    /** Identifies the exact text shown; sent back on acceptance. */
+    noticeFingerprint: string;
     accepted: boolean;
     /** True when the applicant accepted an earlier version of the notice. */
     updatedSinceAccepted: boolean;
@@ -176,11 +178,14 @@ export const orbApiClient = {
    */
   async acceptPrivacyNotice(
     token: string,
-    noticeVersion: string,
-  ): Promise<{ message: string; consent: { noticeVersion: string; acceptedAt: string } }> {
+    shown: { noticeVersion: string; noticeFingerprint: string },
+  ): Promise<{
+    message: string;
+    consent: { noticeVersion: string; noticeFingerprint: string; acceptedAt: string };
+  }> {
     return request(`/applications/${encodeURIComponent(token)}/consent`, {
       method: 'POST',
-      body: JSON.stringify({ noticeVersion }),
+      body: JSON.stringify(shown),
     });
   },
 

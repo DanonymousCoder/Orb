@@ -18,6 +18,8 @@ export interface Applicant {
   consentedAt?: string;
   /** The PRIVACY_NOTICE_VERSION the applicant accepted. */
   consentNoticeVersion?: string;
+  /** SHA-256 of the exact notice text accepted, business name included ("sha256:<hex>"). */
+  consentNoticeFingerprint?: string;
 }
 
 export interface Application {

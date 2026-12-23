@@ -12,6 +12,7 @@ import { signSession } from '../src/auth/session.js';
 import { seedTestApplications } from '../src/routes/applications.js';
 import { syntheticImage } from './helpers/images.js';
 import { acceptNotice } from './helpers/consent.js';
+import { noticeFingerprint, noticeForBusiness } from '../src/consent/notice.js';
 
 const app = buildApp();
 afterAll(() => app.close());
@@ -53,8 +54,44 @@ const upload = (token: string) =>
     },
   });
 
-const consent = (token: string, noticeVersion: unknown) =>
-  app.inject({ method: 'POST', url: `/applications/${token}/consent`, payload: { noticeVersion } });
+/** The fingerprint of the notice Wheelers applicants are shown now. */
+const WHEELERS = noticeForBusiness('wheelers').fingerprint;
+
+// No default fingerprint: every call says what it sends, so "missing" can be tested
+const consent = (token: string, noticeVersion: unknown, noticeFingerprint: unknown) =>
+  app.inject({
+    method: 'POST',
+    url: `/applications/${token}/consent`,
+    payload: { noticeVersion, noticeFingerprint },
+  });
+
+/** A Wheelers draft whose applicant record is given, as saved before this request. */
+function seedDraft(id: string, applicant: Partial<Application['applicant']>): string {
+  const now = new Date().toISOString();
+  const token = `tok_${id}`;
+  seedTestApplications([
+    {
+      id,
+      token,
+      tokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      businessId: 'wheelers',
+      applicant: {
+        id: `usr-${id}`,
+        fullName: 'Tunde Bakare',
+        phoneNumber: '+2348000000002',
+        ...applicant,
+      },
+      status: 'draft',
+      riskLevel: 'low',
+      documents: [],
+      checkResults: [],
+      auditLog: [],
+      createdAt: now,
+      updatedAt: now,
+    },
+  ]);
+  return token;
+}
 
 describe('privacy notice', () => {
   it('blocks uploads, details and submission until the applicant accepts it', async () => {
@@ -94,18 +131,20 @@ describe('privacy notice', () => {
     const wheelers = loadBusinessConfig('wheelers');
     expect(validated.json().consent).toEqual({
       noticeVersion: PRIVACY_NOTICE_VERSION,
+      noticeFingerprint: WHEELERS,
       accepted: false,
       updatedSinceAccepted: false,
       notice: privacyNotice(wheelers.displayName ?? wheelers.name),
     });
 
-    const res = await consent(created.token, PRIVACY_NOTICE_VERSION);
+    const res = await consent(created.token, PRIVACY_NOTICE_VERSION, WHEELERS);
     expect(res.statusCode).toBe(200);
     // Accepting again is harmless and does not add a second record
-    expect((await consent(created.token, PRIVACY_NOTICE_VERSION)).statusCode).toBe(200);
+    expect((await consent(created.token, PRIVACY_NOTICE_VERSION, WHEELERS)).statusCode).toBe(200);
 
     const after = await load(created.id);
     expect(after.applicant.consentNoticeVersion).toBe(PRIVACY_NOTICE_VERSION);
+    expect(after.applicant.consentNoticeFingerprint).toBe(WHEELERS);
     expect(Date.parse(after.applicant.consentedAt!)).not.toBeNaN();
     const accepted = after.auditLog.filter((e) => e.type === 'CONSENT_ACCEPTED');
     expect(accepted).toEqual([
@@ -113,7 +152,7 @@ describe('privacy notice', () => {
         type: 'CONSENT_ACCEPTED',
         actor: 'applicant',
         timestamp: after.applicant.consentedAt,
-        detail: { noticeVersion: PRIVACY_NOTICE_VERSION },
+        detail: { noticeVersion: PRIVACY_NOTICE_VERSION, noticeFingerprint: WHEELERS },
       },
     ]);
 
@@ -128,11 +167,15 @@ describe('privacy notice', () => {
   it('refuses a notice version other than the one in force', async () => {
     const created = await createWithoutConsent();
     for (const version of ['2020-01-01.old', '', undefined, 42]) {
-      const res = await consent(created.token, version);
+      const res = await consent(created.token, version, WHEELERS);
       expect(res.statusCode).toBeGreaterThanOrEqual(400);
       expect(res.statusCode).not.toBe(200);
     }
-    expect((await consent(created.token, '2020-01-01.old')).statusCode).toBe(409);
+    expect((await consent(created.token, '2020-01-01.old', WHEELERS)).statusCode).toBe(409);
+    // The right label on different text is still a different notice
+    const otherText = noticeFingerprint(privacyNotice('Someone Else'));
+    expect((await consent(created.token, PRIVACY_NOTICE_VERSION, otherText)).statusCode).toBe(409);
+    expect((await consent(created.token, PRIVACY_NOTICE_VERSION, undefined)).statusCode).toBe(400);
     const after = await load(created.id);
     expect(after.applicant.consentedAt).toBeUndefined();
     expect(after.auditLog.some((e) => e.type === 'CONSENT_ACCEPTED')).toBe(false);
@@ -177,6 +220,27 @@ describe('privacy notice', () => {
     expect(revalidated.json().consent.updatedSinceAccepted).toBe(false);
   });
 
+  it('asks again when the business name in the notice changes, even under the same version', async () => {
+    const token = seedDraft('app-renamed', {
+      consentedAt: new Date().toISOString(),
+      consentNoticeVersion: PRIVACY_NOTICE_VERSION,
+      consentNoticeFingerprint: noticeFingerprint(privacyNotice('Wheelers Old Name')),
+    });
+    const res = await app.inject({ method: 'GET', url: `/apply/validate/${token}` });
+    expect(res.json().consent).toMatchObject({ accepted: false, updatedSinceAccepted: true });
+    expect((await upload(token)).statusCode).toBe(428);
+  });
+
+  it('cannot have its wording changed without a new version', () => {
+    // One entry per version ever shown. If this fails you changed the notice text:
+    // bump PRIVACY_NOTICE_VERSION and pin the new fingerprint here. Never edit a pinned one.
+    const pinned: Record<string, string> = {
+      '2026-12-22.draft-1':
+        'sha256:9a5cd3bb91ff76a94e26c4275190994891d5d4511addb22922c42b399927fc22',
+    };
+    expect(noticeFingerprint(privacyNotice('<partner>'))).toBe(pinned[PRIVACY_NOTICE_VERSION]);
+  });
+
   it('tells applicants who ticked the old details-screen checkbox why they are asked again', async () => {
     const now = new Date().toISOString();
     seedTestApplications([
@@ -211,9 +275,9 @@ describe('privacy notice', () => {
     process.env.RATE_LIMIT_CONSENT_MAX = '2';
     try {
       const created = await createWithoutConsent();
-      expect((await consent(created.token, PRIVACY_NOTICE_VERSION)).statusCode).toBe(200);
-      expect((await consent(created.token, PRIVACY_NOTICE_VERSION)).statusCode).toBe(200);
-      const limited = await consent(created.token, PRIVACY_NOTICE_VERSION);
+      expect((await consent(created.token, PRIVACY_NOTICE_VERSION, WHEELERS)).statusCode).toBe(200);
+      expect((await consent(created.token, PRIVACY_NOTICE_VERSION, WHEELERS)).statusCode).toBe(200);
+      const limited = await consent(created.token, PRIVACY_NOTICE_VERSION, WHEELERS);
       expect(limited.statusCode).toBe(429);
       expect(limited.json().message).toContain('privacy notice');
       // Accepting the notice used none of the upload allowance

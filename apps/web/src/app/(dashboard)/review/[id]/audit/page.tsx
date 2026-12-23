@@ -133,7 +133,11 @@ function mapAuditEventToTimeline(event: AuditEvent, app: Application): TimelineE
         time,
         tz,
         title: 'Privacy notice accepted',
-        description: `The applicant accepted privacy notice version ${String(detail.noticeVersion)}.`,
+        description: `The applicant accepted privacy notice version ${String(detail.noticeVersion)}${
+          typeof detail.noticeFingerprint === 'string'
+            ? ` (text fingerprint ${detail.noticeFingerprint.replace(/^sha256:/, '').slice(0, 12)})`
+            : ''
+        }.`,
         actor: `${app.applicant.fullName} · Applicant`,
         icon: Lock,
         iconBg: 'bg-slate-100 text-slate-600',

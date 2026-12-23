@@ -230,7 +230,10 @@ export const ApplicantFlowContainer: React.FC<ApplicantFlowContainerProps> = ({
                 onStart={async () => {
                   if (!noticeAccepted) {
                     try {
-                      await orbApiClient.acceptPrivacyNotice(token, notice.version);
+                      await orbApiClient.acceptPrivacyNotice(token, {
+                        noticeVersion: invite.consent.noticeVersion,
+                        noticeFingerprint: invite.consent.noticeFingerprint,
+                      });
                     } catch (err) {
                       // The notice changed after this page loaded: show the new one
                       if (err instanceof ApiError && err.status === 409) window.location.reload();

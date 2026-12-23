@@ -19,8 +19,12 @@ force until the lawyer has reviewed it and Wheelers has signed the DPA.**
 - An applicant cannot upload a document, change their details or submit until they accept
   the privacy notice in force (`POST /applications/:token/consent`, HTTP 428 otherwise).
 - The acceptance is stored on the application (`applicant.consentedAt`,
-  `applicant.consentNoticeVersion`) and written to the audit log as `CONSENT_ACCEPTED`
-  with the notice version.
+  `applicant.consentNoticeVersion`, `applicant.consentNoticeFingerprint`) and written to the
+  audit log as `CONSENT_ACCEPTED`. The fingerprint is a SHA-256 of the exact text shown,
+  business name included, so the record proves which wording was accepted.
+- The API serves the notice and its fingerprint; the web app sends both back on acceptance,
+  and the API refuses anything but the notice in force. A test pins the fingerprint of each
+  version, so the wording cannot change without a new version.
 - The notice text and its version live in one place, `packages/shared/src/privacy-notice.ts`,
   read by both the API and the web app. Changing the text means bumping
   `PRIVACY_NOTICE_VERSION`; anyone who accepted an older version is asked again before

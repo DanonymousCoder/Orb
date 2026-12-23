@@ -298,12 +298,13 @@ try {
   // Reused image across applications
   const copy = await make('Adaeze Okafor');
   // The browser accepts the privacy notice on the welcome screen; here the API is called directly
-  const noticeVersion = (
+  const { noticeVersion, noticeFingerprint } = (
     await (await staffCtx.request.get(`${WEB}/api/apply/validate/${copy.token}`)).json()
-  ).consent.noticeVersion;
-  await staffCtx.request.post(`${WEB}/api/applications/${copy.token}/consent`, {
-    data: { noticeVersion },
+  ).consent;
+  const accepted = await staffCtx.request.post(`${WEB}/api/applications/${copy.token}/consent`, {
+    data: { noticeVersion, noticeFingerprint },
   });
+  if (!accepted.ok()) throw new Error(`accepting the notice failed: ${accepted.status()}`);
   for (const type of ['hackney_permit', 'vio_certificate']) {
     await staffCtx.request.post(`${WEB}/api/applications/${copy.token}/documents`, {
       data: {

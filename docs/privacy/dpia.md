@@ -30,7 +30,7 @@ sends the application to a human reviewer (`in_review`). All checks passing give
 | Extracted fields     | permit number, plate number, name on document, expiry date                                | Gemini, corrected by reviewers |
 | Image fingerprints   | perceptual and content hashes, used to detect reused images                               | computed by Orb                |
 | Decision data        | check results, decision, reviewer name, timings, notes                                    | Orb, reviewers                 |
-| Consent record       | time accepted, notice version                                                             | driver                         |
+| Consent record       | time accepted, notice version, SHA-256 fingerprint of the exact text shown                | driver                         |
 | Technical            | client IP address in request logs                                                         | automatic                      |
 
 No special-category data is collected on purpose. Photos can incidentally show a face or
